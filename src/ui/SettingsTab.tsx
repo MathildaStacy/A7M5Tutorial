@@ -12,9 +12,16 @@ import {
   saveService,
   serviceId,
 } from '../ai/services';
+import {
+  clearMistakes,
+  describeLearning,
+  isSharing,
+  readLearning,
+  setSharing,
+} from '../data/learning';
 import {clearReports} from '../data/db';
 import {testConnection, listModels} from '../ai/connection';
-import type {Protocol, Effort} from '../ai/types';
+import type {AiService, Protocol, Effort} from '../ai/types';
 import type {TabProps} from './routes';
 
 type Action = 'test' | 'models' | 'save';
@@ -80,6 +87,72 @@ function ModelList({
   );
 }
 
+function LearningSettings({service}: {service: AiService}) {
+  const [enabled, setEnabled] = useState(() => isSharing(service.id));
+  const [preview, showPreview] = useState('');
+  const [message, notify] = useState('');
+  useFocusEffect(
+    useCallback(() => {
+      notify('');
+      showPreview('');
+    }, []),
+  );
+  function toggle() {
+    try {
+      setSharing(service.id, !enabled);
+      setEnabled(!enabled);
+      notify(enabled ? '后续请求不再附带学习摘要。' : '下一次提问或复盘时生效。');
+    } catch {
+      notify('设置保存失败，请重试。');
+    }
+  }
+  function clear() {
+    Alert.alert('清空错题本？', '删除本机的错题和答错次数，保留课程进度和照片复盘。', [
+      {text: '取消', style: 'cancel'},
+      {
+        text: '清空',
+        style: 'destructive',
+        onPress: () => {
+          try {
+            clearMistakes();
+            showPreview('');
+            notify('错题本已清空。');
+          } catch {
+            notify('本机清除失败，请重试。');
+          }
+        },
+      },
+    ]);
+  }
+  return (
+    <Card>
+      <View style={s.spread}>
+        <Txt style={s.h2}>个性化辅导</Txt>
+        <Txt style={s.sub}>{enabled ? '已开启' : '已关闭'}</Txt>
+      </View>
+      <Txt style={s.sub}>
+        {'当前生效的服务 · ' +
+          (service.protocol === 'anthropic' ? 'Messages' : 'Responses') +
+          ' · ' +
+          service.baseUrl}
+      </Txt>
+      <Txt style={s.sub}>
+        开启后，提问和照片复盘会附带课程进度、错题和最近 10
+        次复盘的统计，供教练推荐练习。摘要不含历史照片和评语。每个协议和服务地址单独设置。
+      </Txt>
+      {!!preview && <Txt>{preview}</Txt>}
+      <View style={s.wrap}>
+        <Button onPress={() => showPreview(preview ? '' : describeLearning(readLearning()))}>
+          {preview ? '收起摘要' : '预览学习摘要'}
+        </Button>
+        <Button onPress={toggle}>{enabled ? '停止附带摘要' : '开启学习摘要'}</Button>
+        <Button onPress={clear}>清空错题本</Button>
+      </View>
+      {!!message && <Txt accessibilityLiveRegion="polite">{message}</Txt>}
+    </Card>
+  );
+}
+
 export function SettingsTab({route, navigation}: TabProps<'我的'>) {
   const [form, set] = useState(() => loadService(readProtocol())),
     [key, setKey] = useState(''),
@@ -90,24 +163,25 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
   const [reportNotice, setReportNotice] = useState('');
   const busy = !!activity;
   const pending = useRef<AbortController | null>(null);
-  const savedForm = useRef(JSON.stringify(form));
+  const [activeService, setActiveService] = useState(form);
   useFocusEffect(
     useCallback(() => {
       setReportNotice('');
       const latest = loadService(readProtocol());
       const requested = route.params?.protocol;
-      if (requested || JSON.stringify(latest) !== savedForm.current) {
+      const changed = JSON.stringify(latest) !== JSON.stringify(activeService);
+      if (requested || changed) {
         pending.current?.abort();
         pending.current = null;
         working(null);
-        savedForm.current = JSON.stringify(latest);
+        if (changed) setActiveService(latest);
         set(requested ? loadService(requested) : latest);
         setKey('');
         choices([]);
         show('');
         if (requested) navigation.setParams({protocol: undefined});
       }
-    }, [route.params?.protocol, navigation]),
+    }, [route.params?.protocol, navigation, activeService]),
   );
   let currentId = '';
   try {
@@ -153,7 +227,7 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
       if (action === 'save') {
         const saved = await saveService(form, key);
         if (signal.aborted) return;
-        savedForm.current = JSON.stringify(saved);
+        setActiveService(saved);
         set(saved);
         if (key.trim()) tailSet(keyHint(key.trim()));
         setKey('');
@@ -298,12 +372,13 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
         连接测试只发送内置色块和测试说明。点「保存设置」后才会切换服务，并将密钥保存在 Android
         Keystore。
       </Txt>
+      <LearningSettings key={activeService.id + ':' + reportNotice} service={activeService} />
       <Card>
         <Txt style={s.h2}>复盘记录</Txt>
-        <Txt style={s.sub}>评语保存在本机。清除后，已完成的课程仍会保留。</Txt>
+        <Txt style={s.sub}>清除评语和拍摄统计后，已完成的课程仍会保留。</Txt>
         <Button
           onPress={() =>
-            Alert.alert('清除全部复盘记录？', '这会删除本机保存的照片评语和验收详情。', [
+            Alert.alert('清除全部复盘记录？', '这会删除本机保存的照片评语、验收详情和拍摄统计。', [
               {text: '取消', style: 'cancel'},
               {
                 text: '清除',

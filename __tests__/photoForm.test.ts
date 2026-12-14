@@ -7,6 +7,7 @@ import {Button, Txt} from '../src/ui/theme';
 import {ModelPicker} from '../src/ui/ModelPicker';
 import {evaluatePhotos, type Report} from '../src/ai/photoReview';
 import {localService, readKey} from '../src/ai/services';
+import {learningFor, isSharing} from '../src/data/learning';
 import {readReports, saveReport} from '../src/data/db';
 import {lessons} from '../src/lessons/catalog';
 
@@ -26,6 +27,7 @@ jest.mock('../src/ai/services', () => ({
   localService: jest.fn(),
   readKey: jest.fn(),
 }));
+jest.mock('../src/data/learning', () => ({isSharing: jest.fn(), learningFor: jest.fn()}));
 jest.mock('../src/data/db', () => ({readReports: jest.fn(), saveReport: jest.fn()}));
 
 const report: Report = {
@@ -222,4 +224,36 @@ test('应用返回和系统返回都先保护选图，保存成功后直接退�
   await press('返回教练');
   expect(close).toHaveBeenCalledTimes(1);
   expect(Alert.alert).toHaveBeenCalledTimes(2);
+});
+
+test('人像和流水顺序相反时可在发送前调整，未自动上传也未禁止提交', async () => {
+  NativeModules.PhotoPrep = {
+    prepare: async (uri: string) => ({jpeg: uri, exif: {mode: uri === 'a' ? 'S' : 'A'}}),
+  };
+  await openTask();
+  const warning = () =>
+    view.root.findAllByType(Txt).some((t) => String(t.props.children).includes('移到第一张'));
+  expect(warning()).toBe(true);
+  expect(button('发送并验收').props.disabled).toBe(false);
+  await press('前移一位');
+  expect(warning()).toBe(false);
+  expect(evaluatePhotos).not.toHaveBeenCalled();
+  await press('发送并验收');
+  expect(jest.mocked(evaluatePhotos).mock.calls[0][9]?.lessonId).toBe('L4');
+});
+
+test('复盘仅在发送时读取当前服务的学习摘要，已开启时在选图页提示', async () => {
+  jest.mocked(isSharing).mockReturnValue(true);
+  jest.mocked(learningFor).mockReturnValue('常用 A 档');
+  await openTask();
+  expect(
+    view.root.findAllByType(Txt).some((t) => String(t.props.children).includes('本次附带学习摘要')),
+  ).toBe(true);
+  expect(learningFor).not.toHaveBeenCalled();
+  await press('发送并验收');
+  expect(learningFor).toHaveBeenCalledWith('test');
+  expect(jest.mocked(evaluatePhotos).mock.calls[0][9]).toEqual({
+    lessonId: 'L4',
+    learningSummary: '常用 A 档',
+  });
 });

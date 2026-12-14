@@ -81,20 +81,33 @@ export interface SavedReport {
   createdAt: string;
   report: Report;
 }
-export function readReports(lessonId?: string): SavedReport[] {
+export function readReports(lessonId?: string, limit?: number): SavedReport[] {
   const rows = db().executeSync(
     'SELECT * FROM photo_reviews' +
       (lessonId ? ' WHERE lesson_id=?' : '') +
       ' ORDER BY id DESC' +
-      (lessonId ? ' LIMIT 1' : ''),
-    lessonId ? [lessonId] : [],
+      (lessonId ? ' LIMIT 1' : limit ? ' LIMIT ?' : ''),
+    lessonId ? [lessonId] : limit ? [limit] : [],
   ).rows;
-  return rows.map((row) => ({
-    id: Number(row.id),
-    lessonId: row.lesson_id as string | null,
-    createdAt: String(row.created_at),
-    report: JSON.parse(String(row.report)),
-  }));
+  // A damaged historical row must not prevent the learning tab from opening.
+  // Ignore unreadable records without deleting anything from the device.
+  return rows.flatMap((row) => {
+    let report: Report;
+    try {
+      report = JSON.parse(String(row.report));
+    } catch {
+      return [];
+    }
+    if (!report?.review || !Array.isArray(report.review.tags)) return [];
+    return [
+      {
+        id: Number(row.id),
+        lessonId: row.lesson_id as string | null,
+        createdAt: String(row.created_at),
+        report,
+      },
+    ];
+  });
 }
 export function saveReport(report: Report, lessonId?: string) {
   const conn = db();

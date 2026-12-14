@@ -1,4 +1,4 @@
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useMemo, useState} from 'react';
 import {useFocusEffect} from '@react-navigation/native';
 import {Pressable, ScrollView, View} from 'react-native';
 import {ArrowUpRight, Camera, ChevronRight} from 'lucide-react-native';
@@ -7,6 +7,8 @@ import {controls} from '../camera/controls';
 import {readLessonProgress, recordLessonSection} from '../data/db';
 import {sectionIds, type SectionId} from '../lessons/engine';
 import {lessonPath, startIndex, type LessonEntry} from '../lessons/progress';
+import {readLearning} from '../data/learning';
+import {PracticeReview} from './PracticeReview';
 import {LessonScreen} from './LessonScreen';
 import {lessons} from '../lessons/catalog';
 import {Button, Card, Txt, color, styles as s} from './theme';
@@ -36,6 +38,7 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
   const [initialSection, setInitialSection] = useState<SectionId>();
   const refresh = useCallback(() => setProgress(readLessonProgress()), []);
   useFocusEffect(refresh);
+  const learning = useMemo(() => (lesson ? null : readLearning(progress)), [lesson, progress]);
   const path = lessonPath(lessons, progress);
   const active = path.find((item) => item.next);
   const index = path.findIndex((item) => item.lesson.id === lesson);
@@ -100,6 +103,7 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
           <Txt style={s.sub}>从下方学习路径回看演示、重做练习或查看实拍复盘。</Txt>
         </Card>
       )}
+      {learning && <PracticeReview learning={learning} refresh={refresh} />}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="进入 3D 相机"

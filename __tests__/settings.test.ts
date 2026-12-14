@@ -7,6 +7,7 @@ import {Button, Txt} from '../src/ui/theme';
 import type {TabProps} from '../src/ui/routes';
 import {loadService, readProtocol, saveService} from '../src/ai/services';
 import {endpointOf} from '../src/ai/protocol';
+import {isSharing} from '../src/data/learning';
 import {db} from '../src/data/db';
 
 jest.mock('@op-engineering/op-sqlite', () => require('./support/sqlite'));
@@ -126,4 +127,23 @@ test('长模型列表可以翻页，筛选后从第一页开始，选择后再�
   await press('item-60');
   expect(field('模型名称').value).toBe('item-60');
   expect(loadService('anthropic').model).toBe('original');
+});
+
+test('学习摘要只对已生效服务开启，保存新地址后默认关闭，预览不联网', async () => {
+  const original = loadService('anthropic');
+  await press('预览学习摘要');
+  expect(
+    view.root.findAllByType(Txt).some((t) => String(t.props.children).includes('课程已完成')),
+  ).toBe(true);
+  await input('服务地址', 'https://relay.example');
+  await press('开启学习摘要');
+  expect(isSharing(original.id)).toBe(true);
+  await press('保存设置');
+  expect(isSharing(loadService('anthropic').id)).toBe(false);
+  expect(button('开启学习摘要')).toBeDefined();
+  await press('开启学习摘要');
+  await press('停止附带摘要');
+  expect(isSharing(loadService('anthropic').id)).toBe(false);
+  expect(isSharing(original.id)).toBe(true);
+  expect(request).not.toHaveBeenCalled();
 });

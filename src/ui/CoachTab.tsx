@@ -12,6 +12,7 @@ import {
   readKey,
   readProtocol,
 } from '../ai/services';
+import {isSharing, learningFor} from '../data/learning';
 import {answerQuestion} from '../ai/coach/answer';
 import {
   deleteChat,
@@ -58,6 +59,7 @@ function StreamingAnswer({answer}: {answer: LiveAnswer}) {
 export function CoachTab({navigation}: TabProps<'AI 教练'>) {
   const [panel, open] = useState<'history' | 'model' | 'photos' | null>(null);
   const [service, setService] = useState(() => loadService(readProtocol()));
+  const sharing = useMemo(() => isSharing(service.id), [service]);
   useFocusEffect(
     useCallback(() => {
       setService(loadService(readProtocol()));
@@ -176,20 +178,28 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
       const key = await readKey(svc.id);
       if (!key && !localService(svc)) throw new Error('请先在「我的」中保存 API Key');
       if (run.controller.signal.aborted) throw new Error('已停止');
-      const result = await answerQuestion(turn, previous, svc, key, checkpoint, {
-        signal: run.controller.signal,
-        onService: rememberCompatibility,
-        onText: (v) => {
-          if (run.controller.signal.aborted) return;
-          run.draft = v;
-          updateStream();
+      const result = await answerQuestion(
+        turn,
+        previous,
+        svc,
+        key,
+        checkpoint,
+        {
+          signal: run.controller.signal,
+          onService: rememberCompatibility,
+          onText: (v) => {
+            if (run.controller.signal.aborted) return;
+            run.draft = v;
+            updateStream();
+          },
+          onProgress: (v) => {
+            if (run.controller.signal.aborted) return;
+            run.thinking = v.thinking ?? '';
+            updateStream();
+          },
         },
-        onProgress: (v) => {
-          if (run.controller.signal.aborted) return;
-          run.thinking = v.thinking ?? '';
-          updateStream();
-        },
-      });
+        learningFor(svc.id),
+      );
       turn.status =
         result.status === '已完成' &&
         !turn.replies.some((r) => r.body.trim() || r.control || r.lesson)
@@ -248,6 +258,7 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
             </Pressable>
             <Button onPress={() => show('photos')}>照片复盘</Button>
           </View>
+          {sharing && <Txt style={s.sub}>提问时附带学习摘要 · 可在「我的」关闭</Txt>}
         </View>
       )}
       <ScrollView

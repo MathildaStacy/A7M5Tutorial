@@ -8,6 +8,7 @@ import type {TabProps} from '../src/ui/routes';
 import {useAcademy} from '../src/camera/store';
 import {answerQuestion} from '../src/ai/coach/answer';
 import {requestModel} from '../src/ai/agent';
+import {setSharing} from '../src/data/learning';
 import {loadService} from '../src/ai/services';
 import {deleteChat, lastChat, listChats, readTurns} from '../src/data/coachChats';
 
@@ -72,6 +73,24 @@ describe('教练对话', () => {
     expect(other.messages[0].parts[0]).toEqual({t: 'text', text: '如何拍风景？'});
     await press('返回草稿');
     expect(input().value).toBe('新对话的草稿');
+  });
+
+  test('每次发送按当前服务决定是否附带学习摘要，关闭后不再传入', async () => {
+    const service = loadService('anthropic');
+    await type('一');
+    await press('发送');
+    setSharing(service.id, true);
+    await type('二');
+    await press('发送');
+    setSharing(service.id, false);
+    await type('三');
+    await press('发送');
+    expect(jest.mocked(answerQuestion).mock.calls.map((args) => args[6])).toEqual([
+      undefined,
+      expect.stringContaining('课程已完成 0/6'),
+      undefined,
+    ]);
+    expect(JSON.stringify(readTurns(lastChat()))).not.toContain('课程已完成');
   });
 
   test('照片复盘入口固定在教练顶部，打开旧对话无需滚回第一条', async () => {

@@ -2,8 +2,10 @@ import React, {useMemo, useRef, useState} from 'react';
 import {Modal, ScrollView, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {demoFrames, sectionIds, type Lesson, type SectionId} from '../lessons/engine';
+import {recordAttempt} from '../data/learning';
 import {readSetting, writeSetting} from '../data/db';
 import {afterSection, resumeSection, startIndex, type LessonEntry} from '../lessons/progress';
+import {formatEV} from '../camera/exposure';
 import {act, screenState, type CameraState} from '../camera/state';
 import {CameraViewport} from './CameraStage';
 import {LessonReading} from './LessonReading';
@@ -29,6 +31,8 @@ function Demo({
   const frame = frames[i],
     camera = override ?? frame.camera,
     screen = screenState(camera);
+  const playing = screen.overlay === 'play';
+  const reading = playing ? screen.playback : screen;
   function move(n: number) {
     scroll.current?.scrollTo({y: 0, animated: false});
     setOverride(null);
@@ -52,10 +56,28 @@ function Demo({
         />
       </View>
       <Txt style={s.num}>
-        {screen.power
-          ? screen.mode + '　F' + screen.aperture + '　' + screen.shutter + '　ISO ' + screen.iso
-          : '电源 OFF'}
+        {!screen.power
+          ? '电源 OFF'
+          : !reading
+          ? '暂无照片'
+          : reading.mode +
+            '　F' +
+            reading.aperture +
+            '　' +
+            reading.shutter +
+            '　ISO ' +
+            reading.iso}
       </Txt>
+      {screen.power && playing && reading && (
+        <Txt style={s.sub}>
+          {'回放 ' + screen.photoNumber + '/' + screen.photoCount + '　倍率 ' + screen.zoom + '×'}
+        </Txt>
+      )}
+      {screen.power && !playing && (lesson.id === 'L3' || lesson.id === 'L4') && (
+        <Txt style={{color: screen.warning ? color.accent : color.sub}}>
+          {'测光 ' + formatEV(screen.bias) + ' EV' + (screen.warning ? '　' + screen.warning : '')}
+        </Txt>
+      )}
       <Txt>{frame.text.replace(/\*\*/g, '')}</Txt>
       {frame.highlight.includes('card_door') && (
         <Button onPress={() => setOverride(act(camera, 'card_door'))}>
@@ -166,6 +188,7 @@ export function LessonScreen({
           <LessonPractice
             items={lesson.sections[2].items}
             start={startIndex(progress, 'practice', lesson.sections[2].items.length)}
+            onAttempt={unlocked ? (i, correct) => recordAttempt(lesson, i, correct) : undefined}
             onAdvance={(n) => advance(n, n === lesson.sections[2].items.length)}
           />
         )}

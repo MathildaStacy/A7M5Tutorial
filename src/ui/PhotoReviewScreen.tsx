@@ -11,7 +11,9 @@ import {
 } from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {pick, isErrorWithCode, errorCodes} from '@react-native-documents/picker';
+import {isSharing, learningFor} from '../data/learning';
 import {evaluatePhotos, type Report} from '../ai/photoReview';
+import {adviceFor, taskConflicts} from '../ai/taskEvidence';
 import {addPhotos, type SelectedPhoto} from '../photo/selection';
 import {
   loadService,
@@ -51,7 +53,7 @@ export function ReviewCard({report}: {report: Report}) {
       {grade && (
         <View>
           <Txt style={{color: grade.passed ? color.good : color.accent}}>
-            {grade.passed ? '实拍验收通过' : '需要再拍一次'}
+            {grade.passed ? '实拍验收通过' : '实拍验收未通过'}
           </Txt>
           <CoachMarkdown text={grade.summary} />
           {grade.unmet.map((v, i) => (
@@ -126,6 +128,10 @@ export function PhotoForm({
 }) {
   const limit = task?.photos ?? 4;
   const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
+  const advice = useMemo(
+    () => adviceFor(taskConflicts(lessonId, task, photos)),
+    [lessonId, task, photos],
+  );
   const [intent, setIntent] = useState('');
   const [busy, setBusy] = useState<'' | '选图' | '提交'>('');
   const [message, setMessage] = useState('');
@@ -135,6 +141,7 @@ export function PhotoForm({
   );
   const [unsaved, setUnsaved] = useState<Report | null>(null);
   const [service, setService] = useState(() => loadService(readProtocol()));
+  const sharing = useMemo(() => isSharing(service.id), [service]);
   const [keyNotice, setKeyNotice] = useState('');
   const [pickingModel, setPickingModel] = useState(false);
   const controller = useRef<AbortController | null>(null);
@@ -279,6 +286,8 @@ export function PhotoForm({
         (next) => {
           if (!signal.aborted) rememberCompatibility(next);
         },
+        undefined,
+        {lessonId, learningSummary: learningFor(service.id)},
       );
       if (signal.aborted) return;
       setMessage('');
@@ -311,7 +320,13 @@ export function PhotoForm({
       <Card>
         <Txt style={s.h2}>{task ? '提交实拍' : '新建照片复盘'}</Txt>
         <Txt style={s.sub}>
-          {task ? '按任务顺序选择 ' + limit + ' 张照片。' : '选择 1–4 张照片。'}
+          {lessonId === 'L3'
+            ? '选择 2 张照片，顺序不限。'
+            : lessonId === 'L4'
+            ? '第一张选人像，第二张选流水。'
+            : task
+            ? '选择 ' + limit + ' 张照片。'
+            : '选择 1–4 张照片。'}
           {task?.photo_format ? '本课只验收 JPEG。' : '支持 JPEG 和 HEIF。'}
           选图仅在本机处理。点发送后会提交缩图、拍摄参数、直方图和拍摄意图，不含原图、GPS
           和设备序列号。
@@ -366,6 +381,18 @@ export function PhotoForm({
             {'选择照片（' + photos.length + '/' + limit + '）'}
           </Button>
         )}
+        {!!advice.length && (
+          <View accessibilityLiveRegion="polite">
+            <Txt style={{color: color.accent}}>
+              拍摄参数与任务不符。按当前选图提交将无法通过，仍可发送给 AI 点评。
+            </Txt>
+            {advice.map((line) => (
+              <Txt key={line} style={s.sub}>
+                {line}
+              </Txt>
+            ))}
+          </View>
+        )}
         <TextInput
           style={s.input}
           editable={!busy}
@@ -376,6 +403,8 @@ export function PhotoForm({
           placeholderTextColor={color.muted}
         />
         <Txt style={s.sub}>{'将发送至 ' + service.baseUrl}</Txt>
+        {sharing && <Txt style={s.sub}>本次附带学习摘要 · 可在「我的」关闭</Txt>}
+        <Txt style={s.sub}>可读的拍摄档位和焦距随评语保存在本机，可在「我的」清除。</Txt>
         <Button disabled={!!busy} label="选择复盘模型" onPress={() => setPickingModel(true)}>
           {'模型 · ' + service.model}
         </Button>

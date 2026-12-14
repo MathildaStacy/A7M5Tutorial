@@ -6,7 +6,7 @@ import {readLessonProgress, recordLessonSection, writeSetting} from '../src/data
 import {useAcademy} from '../src/camera/store';
 import {LearnTab} from '../src/ui/LearnTab';
 import {PhotoForm} from '../src/ui/PhotoReviewScreen';
-import {Button} from '../src/ui/theme';
+import {Button, Txt} from '../src/ui/theme';
 import type {TabProps} from '../src/ui/routes';
 
 jest.mock('../src/data/db', () => ({
@@ -14,6 +14,10 @@ jest.mock('../src/data/db', () => ({
   readLessonProgress: jest.fn(),
   writeSetting: jest.fn(),
   recordLessonSection: jest.fn(),
+}));
+jest.mock('../src/data/learning', () => ({
+  recordAttempt: jest.fn(),
+  readLearning: () => ({mistakes: [], reviews: 0, topics: [], habits: []}),
 }));
 jest.mock('react-native', () => ({
   Modal: 'Modal',
@@ -146,4 +150,18 @@ test('选图后返回学习、切换章节、进入下一课都要先让照片�
   expect(useAcademy.getState().lesson).toBe('L0');
   await act(async () => guard.mock.calls[2][0]());
   expect(useAcademy.getState().lesson).toBe('L1');
+});
+
+test.each([
+  ['L2', 4, '回放 2/2　倍率 2×'],
+  ['L4', 4, '光圈已开到 F2.8，仍然欠曝'],
+] as const)('预习 %s 时演示卡展示实际的回放或测光状态', async (id, index, text) => {
+  jest.mocked(readLessonProgress).mockReturnValue({});
+  useAcademy.setState({lesson: id});
+  await mount();
+  for (let i = 0; i < index; i++) await press('下一步');
+  expect(view.root.findAllByType(Txt).some((n) => String(n.props.children).includes(text))).toBe(
+    true,
+  );
+  expect(recordLessonSection).not.toHaveBeenCalled();
 });
