@@ -4,7 +4,8 @@ import {Alert, ScrollView, TextInput, View} from 'react-native';
 import {Button, Card, Txt, color, styles as s} from './theme';
 import {
   loadService,
-  rememberCompatibility,
+  localService,
+  prepareService,
   readKey,
   readProtocol,
   rememberModels,
@@ -16,19 +17,89 @@ import {testConnection, listModels} from '../ai/connection';
 import type {Protocol, Effort} from '../ai/types';
 import type {TabProps} from './routes';
 
+type Action = 'test' | 'models' | 'save';
+const keyHint = (value: string) =>
+  value.length > 4 ? '已保存，末四位 ' + value.slice(-4) : value ? '已保存' : '';
+
+function ModelList({
+  models,
+  select,
+  close,
+}: {
+  models: string[];
+  select: (id: string) => void;
+  close: () => void;
+}) {
+  const [query, search] = useState('');
+  const [start, setStart] = useState(0);
+  const pageSize = 6;
+  const matches = models.filter((id) => id.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <>
+      {models.length > pageSize && (
+        <TextInput
+          style={s.input}
+          accessibilityLabel="筛选模型"
+          value={query}
+          onChangeText={(value) => {
+            search(value);
+            setStart(0);
+          }}
+          placeholder="输入模型名筛选"
+          placeholderTextColor={color.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+      )}
+      <View style={s.wrap}>
+        {matches.slice(start, start + pageSize).map((id) => (
+          <Button key={id} onPress={() => select(id)}>
+            {id}
+          </Button>
+        ))}
+      </View>
+      {!matches.length && <Txt style={s.sub}>没有匹配项，可以直接填写模型名称。</Txt>}
+      {matches.length > pageSize && (
+        <View style={s.spread}>
+          <Button disabled={start === 0} onPress={() => setStart(start - pageSize)}>
+            上一页
+          </Button>
+          <Txt style={s.sub}>
+            {start / pageSize + 1} / {Math.ceil(matches.length / pageSize)} 页
+          </Txt>
+          <Button
+            disabled={start + pageSize >= matches.length}
+            onPress={() => setStart(start + pageSize)}
+          >
+            下一页
+          </Button>
+        </View>
+      )}
+      <Button onPress={close}>收起列表</Button>
+    </>
+  );
+}
+
 export function SettingsTab({route, navigation}: TabProps<'我的'>) {
   const [form, set] = useState(() => loadService(readProtocol())),
     [key, setKey] = useState(''),
     [tail, tailSet] = useState(''),
-    [busy, working] = useState(false),
+    [activity, working] = useState<Action | null>(null),
     [result, show] = useState(''),
     [models, choices] = useState<string[]>([]);
+  const [reportNotice, setReportNotice] = useState('');
+  const busy = !!activity;
+  const pending = useRef<AbortController | null>(null);
   const savedForm = useRef(JSON.stringify(form));
   useFocusEffect(
     useCallback(() => {
+      setReportNotice('');
       const latest = loadService(readProtocol());
       const requested = route.params?.protocol;
       if (requested || JSON.stringify(latest) !== savedForm.current) {
+        pending.current?.abort();
+        pending.current = null;
+        working(null);
         savedForm.current = JSON.stringify(latest);
         set(requested ? loadService(requested) : latest);
         setKey('');
@@ -48,7 +119,7 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
     if (currentId)
       readKey(currentId).then(
         (k) => {
-          if (live) tailSet(k.slice(-4));
+          if (live) tailSet(keyHint(k));
         },
         () => {},
       );
@@ -56,43 +127,65 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
       live = false;
     };
   }, [currentId]);
+  useEffect(() => () => pending.current?.abort(), []);
   function changeProtocol(p: Protocol) {
+    if (p === form.protocol) return;
     set(loadService(p));
     setKey('');
     show('');
     choices([]);
   }
-  async function commit(action: 'save' | 'test' | 'models') {
-    if (busy) return;
-    working(true);
+  function cancel() {
+    pending.current?.abort();
+    pending.current = null;
+    working(null);
+    show('已停止，当前设置未更改');
+  }
+  async function commit(action: Action) {
+    if (busy || pending.current) return;
+    const request = new AbortController();
+    const {signal} = request;
+    pending.current = request;
+    working(action);
+    choices([]);
     show('');
     try {
-      if (action === 'models') {
-        const id = serviceId(form.protocol, form.baseUrl);
-        const list = await listModels({...form, id}, key.trim() || (await readKey(id)));
-        rememberModels(id, list);
-        choices(list);
-        show(list.length ? '选择模型后点保存' : '服务未返回模型，可手动输入');
+      if (action === 'save') {
+        const saved = await saveService(form, key);
+        if (signal.aborted) return;
+        savedForm.current = JSON.stringify(saved);
+        set(saved);
+        if (key.trim()) tailSet(keyHint(key.trim()));
+        setKey('');
+        show('设置已保存');
         return;
       }
-      const saved = await saveService(form, key);
-      savedForm.current = JSON.stringify(saved);
-      set(saved);
-      const stored = await readKey(saved.id);
-      setKey('');
-      tailSet(stored.slice(-4));
-      if (action === 'test')
-        show(
-          await testConnection(saved, stored, (s) => {
-            rememberCompatibility(s);
-            set(s);
-          }),
-        );
-      else show('设置已保存');
+      // Listing and testing use the draft. Only an explicit save can change
+      // the active service or replace its key in the Android Keystore.
+      const candidate =
+        action === 'test'
+          ? prepareService(form)
+          : {...form, id: serviceId(form.protocol, form.baseUrl)};
+      const apiKey = key.trim() || (await readKey(candidate.id));
+      if (signal.aborted) return;
+      if (!apiKey && !localService(candidate)) throw new Error('请先填写这个服务的 API Key');
+      if (action === 'test') {
+        const message = await testConnection(candidate, apiKey, signal);
+        if (!signal.aborted) show(message + '\n如需使用新配置，请点「保存设置」。');
+      } else {
+        const list = await listModels(candidate, apiKey, signal);
+        if (signal.aborted) return;
+        rememberModels(candidate.id, list);
+        choices(list);
+        show(list.length ? '选择模型后点保存' : '服务未返回模型，可手动输入');
+      }
     } catch (e) {
-      show(e instanceof Error ? e.message : String(e));
+      if (!signal.aborted) show(e instanceof Error ? e.message : String(e));
     } finally {
-      working(false);
+      if (pending.current === request) {
+        pending.current = null;
+        working(null);
+      }
     }
   }
   return (
@@ -127,6 +220,23 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
             show('');
           }}
         />
+        <Txt style={s.sub}>API Key{tail ? ' · ' + tail : ''}</Txt>
+        <TextInput
+          accessibilityLabel="API Key"
+          secureTextEntry
+          editable={!busy}
+          value={key}
+          onChangeText={(value) => {
+            setKey(value);
+            choices([]);
+            show('');
+          }}
+          placeholder={tail ? '输入新 Key 以更换' : '输入 API Key'}
+          placeholderTextColor={color.muted}
+          style={s.input}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
         <Txt style={s.sub}>模型</Txt>
         <TextInput
           accessibilityLabel="模型名称"
@@ -135,39 +245,25 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
           autoCapitalize="none"
           autoCorrect={false}
           value={form.model}
-          onChangeText={(model) => set({...form, model})}
+          onChangeText={(model) => {
+            set({...form, model});
+            show('');
+          }}
         />
         <Button disabled={busy} onPress={() => commit('models')}>
           获取模型列表
         </Button>
         {models.length > 0 && (
-          <View style={s.wrap}>
-            {models.map((m) => (
-              <Button
-                key={m}
-                onPress={() => {
-                  set({...form, model: m});
-                  choices([]);
-                }}
-              >
-                {m}
-              </Button>
-            ))}
-          </View>
+          <ModelList
+            models={models}
+            close={() => choices([])}
+            select={(model) => {
+              set({...form, model});
+              choices([]);
+              show('已选择模型，点「保存设置」后生效');
+            }}
+          />
         )}
-        <Txt style={s.sub}>API Key{tail ? ' · 已保存，末四位 ' + tail : ''}</Txt>
-        <TextInput
-          accessibilityLabel="API Key"
-          secureTextEntry
-          editable={!busy}
-          value={key}
-          onChangeText={setKey}
-          placeholder={tail ? '输入新 Key 以更换' : '输入 API Key'}
-          placeholderTextColor={color.muted}
-          style={s.input}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
         <Txt style={s.sub}>思考强度</Txt>
         <View style={s.wrap}>
           {(['low', 'medium', 'high'] as Effort[]).map((v, i) => (
@@ -175,7 +271,10 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
               key={v}
               disabled={busy}
               active={form.effort === v}
-              onPress={() => set({...form, effort: v})}
+              onPress={() => {
+                set({...form, effort: v});
+                show('');
+              }}
             >
               {['低', '中', '高'][i]}
             </Button>
@@ -189,11 +288,15 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
             测试连接
           </Button>
         </View>
-        {busy && <Txt style={s.sub}>处理中…</Txt>}
+        {activity === 'save' && <Txt style={s.sub}>正在保存…</Txt>}
+        {(activity === 'models' || activity === 'test') && (
+          <Button onPress={cancel}>{activity === 'models' ? '停止获取' : '停止测试'}</Button>
+        )}
         {!!result && <Txt accessibilityLiveRegion="polite">{result}</Txt>}
       </Card>
       <Txt style={s.sub}>
-        Key 保存在 Android Keystore。连接测试发送一张内置色块，检验图片输入和工具调用。
+        连接测试只发送内置色块和测试说明。点「保存设置」后才会切换服务，并将密钥保存在 Android
+        Keystore。
       </Txt>
       <Card>
         <Txt style={s.h2}>复盘记录</Txt>
@@ -206,8 +309,12 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
                 text: '清除',
                 style: 'destructive',
                 onPress: () => {
-                  clearReports();
-                  show('复盘记录已清除');
+                  try {
+                    clearReports();
+                    setReportNotice('复盘记录已清除，学习进度已保留。');
+                  } catch {
+                    setReportNotice('本机清除失败，请重试。');
+                  }
                 },
               },
             ])
@@ -215,6 +322,7 @@ export function SettingsTab({route, navigation}: TabProps<'我的'>) {
         >
           清除全部复盘记录
         </Button>
+        {!!reportNotice && <Txt accessibilityLiveRegion="polite">{reportNotice}</Txt>}
       </Card>
     </ScrollView>
   );

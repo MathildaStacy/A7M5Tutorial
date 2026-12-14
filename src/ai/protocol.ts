@@ -2,12 +2,19 @@ import type {AiService, Part, Protocol, RawOutput, StoredMessage, Usage} from '.
 import {contentText, normalizeResponseItem} from './messageText';
 import {evidenceOf} from './evidence';
 import definitions from '../../docs/spec/camera-tools.json';
+// Keep the loopback exceptions in sync with Android network_security_config.xml.
+export const isLocalUrl = (url: string) =>
+  /^http:\/\/(10\.0\.2\.2|localhost|127\.0\.0\.1)(:|\/|$)/i.test(url.trim());
+
 export function endpointOf(
   protocol: Protocol,
   baseUrl: string,
   kind: 'generate' | 'models' = 'generate',
 ): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (/[?#]/.test(trimmed)) throw new Error('服务地址请去掉查询参数和片段，密钥请填入 API Key');
+  if (/^http:\/\//i.test(trimmed) && !isLocalUrl(trimmed))
+    throw new Error('远程服务请使用 HTTPS。HTTP 仅支持本机和模拟器调试地址。');
   const m = /^(https?:\/\/[A-Za-z0-9.-]+(?::\d+)?)(\/[^\s]*)?$/i.exec(trimmed);
   if (!m) {
     throw new Error('Base URL 要以 http:// 或 https:// 开头，例如 https://api.anthropic.com');

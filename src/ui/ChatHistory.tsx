@@ -8,12 +8,14 @@ import {Button, Txt, color, styles as s} from './theme';
 export function ChatHistory({
   chats,
   active,
+  newChatLabel,
   close,
   select,
   remove,
 }: {
   chats: ChatSummary[];
   active: number | null;
+  newChatLabel: string;
   close: () => void;
   select: (id: number | null) => void;
   remove: (id: number) => void;
@@ -26,7 +28,7 @@ export function ChatHistory({
           <Button onPress={close}>返回</Button>
         </View>
         <Button primary onPress={() => select(null)}>
-          新建对话
+          {newChatLabel}
         </Button>
         <FlatList
           data={chats}

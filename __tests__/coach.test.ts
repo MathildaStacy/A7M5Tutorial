@@ -15,18 +15,7 @@ import {
   startTurn,
 } from '../src/data/coachChats';
 
-jest.mock('@op-engineering/op-sqlite', () => ({
-  open: () => {
-    const conn = new (jest.requireActual('node:sqlite').DatabaseSync)(':memory:');
-    return {
-      executeSync: (sql: string, args: unknown[] = []) => {
-        const stmt = conn.prepare(sql);
-        if (stmt.columns().length) return {rows: stmt.all(...args)};
-        return {rows: [], insertId: Number(stmt.run(...args).lastInsertRowid)};
-      },
-    };
-  },
-}));
+jest.mock('@op-engineering/op-sqlite', () => require('./support/sqlite'));
 jest.mock('react-native-keychain', () => ({
   getGenericPassword: async () => false,
   setGenericPassword: async () => true,

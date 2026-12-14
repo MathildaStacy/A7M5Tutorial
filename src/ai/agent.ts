@@ -9,14 +9,22 @@ type Events = {
   onProgress?: (p: {thinking?: string}) => void;
   onService?: (s: AiService) => void;
 };
+function requireActive(signal?: AbortSignal) {
+  if (signal?.aborted) throw new AiError('cancelled', '已停止');
+}
 export async function requestModel(input: RequestInput, key: string, events: Events = {}) {
   let service = input.service;
   for (let attempt = 0; ; attempt++) {
+    requireActive(events.signal);
     try {
       const req = await buildRequest({...input, service});
+      requireActive(events.signal);
       const r = await callModel(service, key, req, events);
+      // A native response can settle after Stop, even when the transport saw the abort.
+      requireActive(events.signal);
       return {...r, service};
     } catch (e) {
+      requireActive(events.signal);
       if (attempt || !(e instanceof AiError) || !e.compat || service.disabled.includes(e.compat))
         throw e;
       service = {...service, disabled: [...service.disabled, e.compat]};

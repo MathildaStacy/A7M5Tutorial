@@ -1,6 +1,6 @@
 import * as Keychain from 'react-native-keychain';
 import {db, readSetting, writeSetting} from '../data/db';
-import {endpointOf} from './protocol';
+import {endpointOf, isLocalUrl} from './protocol';
 import type {AiService, Protocol} from './types';
 export const defaults = {
   anthropic: {baseUrl: 'https://api.anthropic.com', model: 'claude-opus-5-5'},
@@ -18,8 +18,7 @@ export function loadService(protocol: Protocol): AiService {
   return savedService(id) ?? {id, protocol, ...defaults[protocol], effort: 'medium', disabled: []};
 }
 export const readProtocol = () => readSetting<Protocol>('protocol', 'anthropic');
-export const localService = (s: AiService) =>
-  /^http:\/\/(10\.0\.2\.2|localhost|127\.0\.0\.1)(:|\/|$)/.test(s.baseUrl);
+export const localService = (s: AiService) => isLocalUrl(s.baseUrl);
 const keyOptions = (id: string) => ({service: 'com.shutteracademy.ai.' + id});
 export async function readKey(id: string) {
   const result = await Keychain.getGenericPassword(keyOptions(id));
@@ -43,16 +42,21 @@ export function rememberCompatibility(s: AiService) {
 export const rememberedModels = (id: string) => readSetting<string[]>('model-list-' + id, []);
 export const rememberModels = (id: string, models: string[]) =>
   writeSetting('model-list-' + id, [...new Set(models.filter(Boolean))]);
-export async function saveService(s: AiService, key: string) {
+export function prepareService(s: AiService): AiService {
   const id = serviceId(s.protocol, s.baseUrl);
   if (!s.model.trim()) throw new Error('请输入模型名称');
-  const updated = {
+  const previous = savedService(id);
+  return {
     ...s,
     id,
     baseUrl: s.baseUrl.trim(),
     model: s.model.trim(),
-    disabled: s.id === id && savedService(id)?.model === s.model.trim() ? s.disabled : [],
+    disabled: previous?.model === s.model.trim() ? previous.disabled : [],
   };
+}
+export async function saveService(s: AiService, key: string) {
+  const updated = prepareService(s);
+  const {id} = updated;
   if (key.trim()) {
     const saved = await Keychain.setGenericPassword('api', key.trim(), keyOptions(id));
     if (!saved) throw new Error('API Key 保存失败');

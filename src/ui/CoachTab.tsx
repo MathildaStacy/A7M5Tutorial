@@ -32,6 +32,10 @@ import {CoachMarkdown} from './CoachMarkdown';
 import {ChatHistory} from './ChatHistory';
 import {ModelPicker} from './ModelPicker';
 
+type Draft = {text: string; topic: string | null};
+const emptyDraft: Draft = {text: '', topic: null};
+const suggestedQuestion = (id: string) => byId[id].name + '怎么用？';
+
 type LiveAnswer = {
   controller: AbortController;
   draft: string;
@@ -65,12 +69,21 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
     [, redrawStream] = useState(0);
   const turns = useMemo(() => readTurns(chatId), [chatId, revision]);
   const chats = useMemo(() => (panel === 'history' ? listChats() : []), [panel, revision]);
-  const [input, setInput] = useState(''),
-    [topic, setTopic] = useState<string | null>(null);
+  // null is the unsent new conversation, which can also have a draft.
+  const [drafts, setDrafts] = useState(() => new Map<number | null, Draft>());
+  const {text: input, topic} = drafts.get(chatId) ?? emptyDraft;
+  const newChatLabel = drafts.has(null) ? '返回草稿' : '新对话';
+  const updateDraft = useCallback((id: number | null, next: Draft) => {
+    setDrafts((prev) => {
+      const copy = new Map(prev);
+      if (next.text || next.topic) copy.set(id, next);
+      else copy.delete(id);
+      return copy;
+    });
+  }, []);
   const [shortViewport, setShortViewport] = useState(false),
     [editing, setEditing] = useState(false);
   const compactComposer = shortViewport && editing;
-  const drafts = useRef(new Map<number | null, string>());
   const runs = useRef(new Map<number, LiveAnswer>()).current;
   const live = chatId !== null ? runs.get(chatId) : undefined;
   const mounted = useRef(true);
@@ -80,11 +93,17 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
   const c = topic ? byId[topic] : null;
   useEffect(() => {
     if (incoming && byId[incoming]) {
-      setTopic(incoming);
-      setInput(byId[incoming].name + '怎么用？');
+      follow.current = true;
+      updateDraft(chatId, {
+        topic: incoming,
+        text:
+          !input.trim() || (topic && input === suggestedQuestion(topic))
+            ? suggestedQuestion(incoming)
+            : input,
+      });
       useAcademy.setState({topic: null});
     }
-  }, [incoming]);
+  }, [incoming, chatId, input, topic, updateDraft]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -94,12 +113,9 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
   }, [runs]);
   function switchChat(id: number | null) {
     Keyboard.dismiss();
-    drafts.current.set(active.current, input);
     selectChat(id);
     active.current = id;
     setChatId(id);
-    setInput(id === null ? '' : drafts.current.get(id) ?? '');
-    setTopic(null);
     open(null);
     follow.current = true;
     requestAnimationFrame(() => chat.current?.scrollToEnd({animated: false}));
@@ -107,18 +123,16 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
   function purge(id: number) {
     runs.get(id)?.controller.abort();
     deleteChat(id);
-    drafts.current.delete(id);
+    updateDraft(id, emptyDraft);
     if (active.current === id) {
       active.current = null;
       setChatId(null);
-      setInput('');
-      setTopic(null);
     }
     redraw((n) => n + 1);
   }
   async function ask(retryId?: number) {
     const current = active.current;
-    if (current !== null && runs.has(current)) return;
+    if (current !== chatId || (current !== null && runs.has(current))) return;
     const svc = loadService(readProtocol());
     const saved = readTurns(current);
     let turn: CoachTurn;
@@ -134,8 +148,7 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
       turn = startTurn(current, svc.model, question, {role: 'user', parts: [{t: 'text', text}]});
       active.current = turn.chatId;
       setChatId(turn.chatId);
-      drafts.current.delete(current);
-      setInput('');
+      updateDraft(current, emptyDraft);
       follow.current = true;
     }
     const previous = historyBefore(saved, turn.id);
@@ -167,15 +180,21 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
         signal: run.controller.signal,
         onService: rememberCompatibility,
         onText: (v) => {
+          if (run.controller.signal.aborted) return;
           run.draft = v;
           updateStream();
         },
         onProgress: (v) => {
+          if (run.controller.signal.aborted) return;
           run.thinking = v.thinking ?? '';
           updateStream();
         },
       });
-      turn.status = result.status;
+      turn.status =
+        result.status === '已完成' &&
+        !turn.replies.some((r) => r.body.trim() || r.control || r.lesson)
+          ? '模型没有返回可显示的回答，请重试或切换模型。'
+          : result.status;
     } catch (e) {
       turn.status = run.controller.signal.aborted
         ? '已停止'
@@ -210,22 +229,25 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
         >
           <View style={s.spread}>
             <Txt style={s.h2}>AI 教练</Txt>
-            <View style={s.row}>
+            <View style={[s.row, {flexShrink: 1}]}>
               <Button onPress={() => show('history')}>对话记录</Button>
-              <Button onPress={() => switchChat(null)}>新对话</Button>
+              {chatId !== null && <Button onPress={() => switchChat(null)}>{newChatLabel}</Button>}
             </View>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={'选择模型，当前 ' + service.model}
-            onPress={() => show('model')}
-            style={[s.row, {alignSelf: 'flex-start', maxWidth: '100%', minHeight: 36}]}
-          >
-            <Txt numberOfLines={1} style={[s.sub, {flexShrink: 1}]}>
-              {'模型 · ' + service.model}
-            </Txt>
-            <ChevronDown color={color.accent} size={16} />
-          </Pressable>
+          <View style={s.spread}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'选择模型，当前 ' + service.model}
+              onPress={() => show('model')}
+              style={[s.row, {flex: 1, minHeight: 40}]}
+            >
+              <Txt numberOfLines={1} style={[s.sub, {flexShrink: 1}]}>
+                {'模型 · ' + service.model}
+              </Txt>
+              <ChevronDown color={color.accent} size={16} />
+            </Pressable>
+            <Button onPress={() => show('photos')}>照片复盘</Button>
+          </View>
         </View>
       )}
       <ScrollView
@@ -242,20 +264,12 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
           if (turns.length && follow.current) chat.current?.scrollToEnd({animated: false});
         }}
       >
-        <Button onPress={() => show('photos')}>照片复盘</Button>
-        {c && (
-          <Card>
-            <Txt style={s.h2}>{c.name}</Txt>
-            <Txt>{c.default_function}</Txt>
-            <Txt style={s.sub}>{c.beginner_tip}</Txt>
-          </Card>
-        )}
-        {!turns.length && (
+        {!turns.length && !c && !input && (
           <Card>
             <Txt style={s.h2}>想弄懂哪个按键？</Txt>
             <View style={s.wrap}>
               {['怎么调曝光补偿？', '拍运动该怎么对焦？'].map((q) => (
-                <Button key={q} onPress={() => setInput(q)}>
+                <Button key={q} onPress={() => updateDraft(chatId, {text: q, topic: null})}>
                   {q}
                 </Button>
               ))}
@@ -320,6 +334,18 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
             </Card>
           </React.Fragment>
         ))}
+        {c && (
+          <Card>
+            <View style={s.spread}>
+              <Txt style={[s.h2, {flex: 1}]}>{c.name}</Txt>
+              <Button onPress={() => updateDraft(chatId, {text: input, topic: null})}>
+                取消关联
+              </Button>
+            </View>
+            <Txt>{c.default_function}</Txt>
+            <Txt style={s.sub}>{c.beginner_tip}</Txt>
+          </Card>
+        )}
       </ScrollView>
       <View
         style={[
@@ -350,7 +376,7 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
             },
           ]}
           value={input}
-          onChangeText={setInput}
+          onChangeText={(text) => updateDraft(chatId, {text, topic})}
           placeholder="问问光圈、快门、对焦…"
           placeholderTextColor={color.muted}
         />
@@ -366,6 +392,7 @@ export function CoachTab({navigation}: TabProps<'AI 教练'>) {
         <ChatHistory
           chats={chats}
           active={chatId}
+          newChatLabel={newChatLabel}
           select={switchChat}
           remove={purge}
           close={() => open(null)}

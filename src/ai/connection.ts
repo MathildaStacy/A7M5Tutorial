@@ -6,7 +6,7 @@ import probe from './probe.json';
 export async function testConnection(
   service: AiService,
   key: string,
-  onService?: (s: AiService) => void,
+  signal?: AbortSignal,
   fetchImpl?: FetchLike,
 ) {
   const start = Date.now();
@@ -27,11 +27,13 @@ export async function testConnection(
       readImage: async () => probe.jpeg,
     },
     key,
-    {onService, fetchImpl},
+    {signal, fetchImpl},
   );
   if (parsed.stop === 'refusal' || parsed.stop === 'max_tokens')
     throw new Error(parsed.stop === 'refusal' ? '模型拒绝了连接测试' : '测试回答被截断');
   const tool = parsed.parts.some((p) => p.t === 'call' && p.name === 'say_to_user');
+  if (!tool && !parsed.parts.some((p) => p.t === 'text' && p.text.trim()))
+    throw new Error('服务返回了空回复，请检查模型和协议');
   return (
     '连接成功 · ' +
     (Date.now() - start) +
