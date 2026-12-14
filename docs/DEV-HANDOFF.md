@@ -406,7 +406,7 @@ L0–L5 已经写好：`content/lessons/L0.json` 至 `L5.json`。
 - 源文件是 `content/lessons/build.cjs`，由 PM 维护。运行 `node content/lessons/build.cjs` 生成 JSON，同时做以下校验：
   - 工具参数符合 schema。
   - 部件 id、档位和 `[[链接]]` 都存在。
-  - 正文里的曝光和景深数字逐条验算。
+  - 正文里的曝光和景深数字逐条验算。用项目指定的 Node 24 直接加载 `src/camera/exposure.ts`，与 App 复用同一套曝光计算和练习判题规则。
   - 练习题有解。
 - App 只读 JSON，不依赖 `build.cjs`。
 
