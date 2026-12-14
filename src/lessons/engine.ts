@@ -1,6 +1,12 @@
 import type {ViewName, Command} from '../bridge/camera';
 import {act, initialCamera, screenState, type CameraState, type Operation} from '../camera/state';
-import {solve, seconds, type ExposureSettings, type Mode} from '../camera/exposure';
+import {
+  exposureGoalIssue,
+  solve,
+  type ExposureGoal,
+  type ExposureSettings,
+  type Mode,
+} from '../camera/exposure';
 
 type Settings = {
   [K in keyof ExposureSettings]?: ExposureSettings[K] | null;
@@ -35,14 +41,7 @@ export type ExposureQuestion = {
   start: Partial<ExposureSettings>;
   lock: string[];
   explain: string;
-  goal: {
-    bias?: number[];
-    aperture_min?: number;
-    aperture_max?: number;
-    shutter_min_time?: string;
-    shutter_max_time?: string;
-    iso_max?: number;
-  };
+  goal: ExposureGoal;
   _example_solution: Partial<ExposureSettings>;
 };
 export type Question =
@@ -106,6 +105,8 @@ export function applyLessonSettings(s: CameraState, v: Settings): CameraState {
   };
 }
 export function operationMatches(s: CameraState, expect: Settings) {
+  // The highlighted menu item has not been applied until the central button is pressed.
+  if (s.choice) return false;
   const actual = screenState(s);
   const values: Settings = {
     mode: s.mode,
@@ -127,18 +128,11 @@ export function operationMatches(s: CameraState, expect: Settings) {
         (key === 'focus_area' ? focusAreas[String(value)] ?? value : value),
   );
 }
+export function exposureIssue(settings: ExposureSettings, goal: ExposureQuestion['goal']) {
+  return exposureGoalIssue(solve(settings), goal);
+}
 export function exposureMatches(settings: ExposureSettings, goal: ExposureQuestion['goal']) {
-  const r = solve(settings);
-  const t = seconds(r.shutter);
-  return (
-    !r.warning &&
-    (!goal.bias || (r.bias >= goal.bias[0] && r.bias <= goal.bias[1])) &&
-    r.aperture >= (goal.aperture_min ?? 0) &&
-    r.aperture <= (goal.aperture_max ?? Infinity) &&
-    r.iso <= (goal.iso_max ?? Infinity) &&
-    (!goal.shutter_min_time || t >= seconds(goal.shutter_min_time)) &&
-    (!goal.shutter_max_time || t <= seconds(goal.shutter_max_time))
-  );
+  return exposureIssue(settings, goal) === null;
 }
 
 type Animation = Omit<Extract<Command, {cmd: 'animate'}>, 'cmd'>;

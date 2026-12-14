@@ -4,7 +4,7 @@
  * 作用：生成 content/lessons/L*.json，并做以下校验，任何一项不通过都会报错退出：
  *   - 3D 演示步骤的工具参数符合 docs/spec/camera-tools.json（自动补齐 null）
  *   - 部件 id、开关档位、正文里的 [[部件 id]] 链接都存在于 docs/spec/controls.json
- *   - 正文里写到的曝光数字，用原型的曝光求解器逐条验算
+ *   - 正文里写到的曝光数字，用 App 的曝光求解器逐条验算
  *   - 练习题可解：set_exposure 题在允许调整的参数范围内至少有一组解，且初始状态不满足目标
  * 课程数据格式见 docs/DEV-HANDOFF.md §11。
  */
@@ -15,16 +15,12 @@ const TOOLS = JSON.parse(fs.readFileSync(ROOT + '/docs/spec/camera-tools.json', 
 const CONTROLS = JSON.parse(fs.readFileSync(ROOT + '/docs/spec/controls.json', 'utf8')).controls;
 const CTRL = Object.fromEntries(CONTROLS.map(c => [c.id, c]));
 
-/* ---------- 曝光求解器：取自原型 prototype/src/2-camera.js，App 的 src/camera/exposure.ts 必须给出相同结果 ---------- */
-const camSrc = fs.readFileSync(ROOT + '/prototype/src/2-camera.js', 'utf8');
-const a = camSrc.indexOf('const lg=Math.log2');
-const b = camSrc.indexOf('\n}\n', camSrc.indexOf('function solve(')) + 3;
-const EXPO = new Function(camSrc.slice(a, b) + ';return {solve,fmtT,fmtN,TV3L,TVV,APS,ISO3};')();
-const tOf = s => { const i = EXPO.TV3L.indexOf(s); if (i < 0) throw new Error('未知快门档位 ' + s); return EXPO.TVV[i]; };
-/** 按相机逻辑求解。p: {aperture, shutter, iso, ev}，shutter 用 '1/250' 这样的档位字符串。 */
+/* ---------- 在 Node 24 中直接复用 App 的档位、曝光计算和判题规则 ---------- */
+const { apertures, shutters, isoStops, solve: solveExposure, exposureGoalIssue } = require('../../src/camera/exposure.ts');
 function solve(mode, sceneEv, p) {
-  const r = EXPO.solve(mode, sceneEv, { N: p.aperture ?? 2.8, t: p.shutter ? tOf(p.shutter) : 1 / 125, iso: p.iso ?? 100, ev: p.ev ?? 0 });
-  return { aperture: r.N, shutter: EXPO.fmtT(r.t), t: r.t, iso: r.iso, bias: Math.round(r.bias * 10) / 10, warn: r.warn };
+  if (p.shutter != null && !shutters.includes(p.shutter)) throw new Error('未知快门档位 ' + p.shutter);
+  const r = solveExposure({ mode, scene_ev: sceneEv, aperture: 2.8, shutter: '1/125', iso: 100, ev: 0, ...p });
+  return { ...r, bias: Number(r.bias.toFixed(1)) };
 }
 
 /* ---------- 3D 演示步骤的写法 ---------- */
@@ -122,7 +118,7 @@ LESSONS.push({
 
 | 设置 | 建议值 | 为什么 |
 |---|---|---|
-| 文件格式 | JPEG（出厂即为 JPEG） | 快门学院的 AI 复盘目前只读 JPEG。以后想同时保留原始文件，可选 RAW&JPEG |
+| 文件格式 | JPEG（出厂即为 JPEG） | 本课只验收 JPEG。自由复盘也能选 HEIF。若使用 RAW&JPEG，请选其中的 JPEG |
 | 无存储卡时释放快门 | 禁止 | 默认是允许，不插卡也能按快门，拍完才发现一张都没存下来 |
 
 照片格式在 MENU › 拍摄 › 影像质量/记录 › 影像质量设置 › 文件格式。若屏幕显示 HEIF，先在 MENU › 拍摄 › 影像质量/记录 › JPEG/HEIF切换 选 JPEG。防止无卡拍摄，进入 MENU › 拍摄 › 快门/静音 › 无存储卡时释放快门，选「禁止」。
@@ -263,7 +259,7 @@ M 档把光圈和快门分给两个拨盘。A 档时，前拨盘和后拨盘 L �
 | 部件 | 放在哪 | 为什么 |
 |---|---|---|
 | [[ring_focus]] | 不用碰 | 自动对焦时用不到，DMF / MF 时才转 |
-| [[ring_zoom]] | 随意 | 24mm 视角最广，70mm 最窄，L8 专门讲 |
+| [[ring_zoom]] | 随意 | 站在同一位置，从 24mm 转到 70mm，观察画面边缘少了哪些东西 |
 | [[ring_aperture]] | A | 光圈交给机身的 [[dial_front]] 控制 |
 | [[sw_iris_lock]] | 左侧，光圈环在 A 时锁定 | 锁在 A 由机身调光圈。在数值档锁定则只能在 F2.8–F22 间转动 |
 | [[sw_click]] | 右侧，ON | 转光圈环时有档位感。要平滑调光圈可拨到 OFF |
@@ -272,8 +268,8 @@ M 档把光圈和快门分给两个拨盘。A 档时，前拨盘和后拨盘 L �
 | [[sw_zoom_smooth]] | 右侧，按手感选 SMOOTH 或 TIGHT | TIGHT 增加变焦阻尼，减少镜筒意外伸出 |
 
 ## 新手先别动的设置
-- **自定义键**（C1–C4、AEL、AF-ON）先保持出厂功能，这样课程里说的键名和你手上的一致。改过的话，在快门学院「我的 › 我的相机配置」里同步，AI 教练会按你的配置说键名。
-- **模式转盘上的 1 / 2 / 3** 是记忆档，存的是自定义设置，L11 再学。` },
+- **自定义键**（C1–C4、AEL、AF-ON）先保持出厂功能，这样课程里说的键名和你手上的一致。如果你改过键位，提问时告诉教练原来的键和现在的用途。应用无法读取真机设置。
+- **模式转盘上的 1 / 2 / 3** 是记忆档。初学时直接用 AUTO、P、A、S、M，避免调入以前保存的参数。` },
     { kind: 'practice', items: [
       { type: 'find_control', target: 'shutter' },
       { type: 'find_control', target: 'mode_dial' },
@@ -315,17 +311,24 @@ LESSONS.push({
       hl('shutter', '先半按'),
       press('shutter'),
       say('把快门**轻轻按到一半**，看屏幕左下的对焦指示。确认合焦，再**平稳地按到底**。拍静物用单次 AF 时，打开拍摄提示音可听到哔声；连续 AF 靠屏幕判断。'),
+      hl('shutter', '按到底'),
+      press('shutter'),
+      hl('mode_dial', '转到 P'),
       turnTo('mode_dial', 'P'),
       settings({ mode: 'P' }),
-      say('**P 档**仍由相机计算光圈和快门。想自己选 ISO、调曝光补偿或指定对焦区域，就从 AUTO 换到 P。'),
+      say('已经拍下第一张。换到 **P 档**，相机仍然计算光圈和快门，你可以自己选 ISO、调曝光补偿或指定对焦区域。现在再拍一张。'),
+      hl('shutter', '按到底'),
+      press('shutter'),
       view('back'),
       hl('btn_play', '回放'),
       press('btn_play'),
       say('拍完按**回放键**看照片。屏幕上的小图看着清楚不代表真的清楚，一定要**放大**检查。'),
-      hl('wheel', '转动：切换照片'),
-      say('回放时转动**控制拨轮**切换上一张、下一张。'),
-      hl('btn_c4', '删除'),
-      say('确认拍糊了再按**删除键**。删之前先放大看清楚。'),
+      hl('btn_afon', '回放时放大'),
+      press('btn_afon'),
+      say('回放时按 **AF-ON** 放大。转控制拨轮调倍率，按拨轮的方向键查看画面边缘。看杯口的边线有没有重影，拍人就检查眼睛。'),
+      hl('btn_center', '退出放大'),
+      press('btn_center'),
+      say('按**中央按钮**退出放大，再转控制拨轮切换照片。现场发现拍糊了，先补拍一张，确认清楚后再决定要不要删除原片。'),
     ]},
     { kind: 'read', markdown: `## AUTO 和 P 档
 
@@ -338,7 +341,8 @@ LESSONS.push({
 | 对焦区域 | 固定为广域 | 可选广域、区、点等 |
 | 适合 | 第一次拿相机，先拍起来 | 想开始自己控制，又不想算参数 |
 
-先用 AUTO 拍几十张，熟悉按快门和看回放，再换到 P。
+## 用同一构图试一次 P*
+把模式转盘转到 P，对准桌上一只杯子。光线稳定时，转动 [[dial_front]] 或 [[dial_rear_l]]，看看屏幕有没有出现 P*。观察光圈和快门怎样一起变化，目标亮度大致不变。换个拍摄模式再回到 P，就能恢复自动组合。
 
 ## 正确地按快门
 1. **半按**：手指轻按到有阻力的位置。相机这时对焦、测光。
@@ -355,8 +359,8 @@ LESSONS.push({
 ## 回放检查
 1. 按 [[btn_play]] 进入回放，转动 [[wheel]] 切换照片。
 2. **放大**：回放触摸开启时，双击照片，再拖动到眼睛或你要检查的细节。也可以按 [[btn_afon]]（回放时的放大键）。放大键出厂从拍摄对焦位置开始，缺少对焦信息时从中央开始。菜单的「放大初始位置」也可设成「中央」。
-3. 放大后边缘清楚、没有重影，才算清楚。
-4. 拍糊了按 [[btn_c4]] 删除，或者先留着，交给 AI 教练分析原因。
+3. 转动 [[wheel]] 调整放大倍率，按方向键移动。检查主体边缘有没有重影。按 [[btn_center]] 退出放大，再转拨轮换片。
+4. 拍糊了先重拍，留一张交给 AI 教练分析原因。需要删除时再按 [[btn_c4]]。
 
 ## 半按后对焦指示闪烁，怎么办
 | 原因 | 怎么办 |
@@ -388,6 +392,8 @@ LESSONS.push({
 expo('L3', '阴天 M 档 F2.8 1/500 ISO100 曝光准确', 'M', 12, { aperture: 2.8, shutter: '1/500', iso: 100 }, { bias: 0.1 });
 expo('L3', '光圈收到 F4 暗一档', 'M', 12, { aperture: 4, shutter: '1/500', iso: 100 }, { bias: -1 });
 expo('L3', 'F4 配 1/250 亮回来', 'M', 12, { aperture: 4, shutter: '1/250', iso: 100 }, { bias: 0 });
+expo('L3', 'F4 1/250 ISO200 亮一档', 'M', 12, { aperture: 4, shutter: '1/250', iso: 200 }, { bias: 1 });
+expo('L3', 'F4 1/500 ISO200 回到起点亮度', 'M', 12, { aperture: 4, shutter: '1/500', iso: 200 }, { bias: 0 });
 expo('L3', '等效曝光 F5.6 1/125 ISO100', 'M', 12, { aperture: 5.6, shutter: '1/125', iso: 100 }, { bias: 0.1 });
 expo('L3', '等效曝光 F8 1/125 ISO200', 'M', 12, { aperture: 8, shutter: '1/125', iso: 200 }, { bias: 0 });
 expo('L3', '晴天 F8 ISO100 约 1/500', 'A', 15, { aperture: 8, iso: 100 }, { shutter: '1/500' });
@@ -418,11 +424,12 @@ LESSONS.push({
       hl('wheel', '按右：ISO'),
       press('wheel', 'right'),
       say('**ISO** 是把信号放大：ISO 100 → 200 亮一档，代价是噪点变多。拨轮按右就能改。'),
-      say('记住一句话：**光圈、快门、ISO 每变一档，亮度就变一倍或一半。** 一个暗一档、另一个亮一档，曝光就不变。'),
+      settings({ iso: 200 }),
+      say('现在选 **ISO 200**，保持 F4、1/250 秒。测光约为 +1 EV。想保留 ISO 200 又回到原来的亮度，可以把快门加快一档到 1/500 秒。'),
     ]},
-    { kind: 'read', markdown: `## 曝光就是进来多少光
+    { kind: 'read', markdown: `## 曝光和照片亮度
 
-照片的亮度由三样东西决定：
+固定场景和光线，光圈、快门控制进入相机的光量。只提高 ISO 不会增加进光量，但照片通常会变亮。
 
 | | 管什么 | 在哪调 | 副作用 |
 |---|---|---|---|
@@ -435,7 +442,7 @@ LESSONS.push({
 ## 光圈
 - **F 数越小，开口越大**：F2.8、F4、F5.6、F8、F11、F16、F22，相邻两个差**一档**，进光差一倍。
 - F2.8 到 F8 差 3 档，进光差 8 倍。
-- **副作用：景深。** F2.8 背景虚化，适合人像；F8–F11 前后都清楚，适合风景。
+- **副作用：景深。** 同机位、同焦距、同对焦距离下，F2.8 清晰范围小，F8–F11 清晰范围更大。近处的花和远山能否同时清楚，还要看对焦位置。
 - 这支镜头最大光圈是 F2.8，24–70mm 全程都是。
 
 ## 快门
@@ -451,12 +458,12 @@ LESSONS.push({
 
 ## ISO
 - 100、200、400、800、1600、3200、6400，相邻两个差**一档**。
-- **副作用：噪点。** 数字越大，画面颗粒越多、细节越少。
+- **噪点。** 光线不足时常需要较高 ISO，暗部的颗粒也更明显。先试试补光，拍静物还可以固定相机、放慢快门来增加进光量。
 - 原则：**光线够时用低 ISO**。只有光圈已经开到最大、快门不能再慢时，才提高 ISO。
 
 ## 等效曝光
 
-阴天户外（场景亮度 EV 12），下面四组参数的曝光完全一样：
+阴天户外（场景亮度 EV 12），下面四组参数拍出来的亮度接近：
 
 | 光圈 | 快门 | ISO | 怎么来的 |
 |---|---|---|---|
@@ -465,7 +472,7 @@ LESSONS.push({
 | F5.6 | 1/125 | 100 | 再换一次 |
 | F8 | 1/125 | 200 | 光圈暗一档，ISO 亮一档 |
 
-亮度一样，效果不一样：F2.8 那张背景最虚，F8 那张前后最清楚；ISO 200 那张噪点多一点点，基本看不出来。
+固定机位、焦距和对焦位置，比较杯子背后的字。F2.8 那张背景最虚，F8 那张清晰范围更大。最后一组进光量约少一半，靠提高 ISO 补回了亮度。
 
 ## 场景有多亮
 
@@ -485,8 +492,8 @@ EV 每差 1，亮度差一倍。晴天比室内亮 8 档，也就是 256 倍。
       { type: 'choice', q: 'F2.8 和 F8，哪个进光多？', options: ['F2.8', 'F8', '一样多'], answer: 0, explain: 'F 数越小开口越大。F2.8 → F4 → F5.6 → F8 是 3 档，进光差 8 倍。' },
       { type: 'choice', q: '快门从 1/250 改成 1/500，照片会？', options: ['暗一档', '亮一档', '亮度不变'], answer: 0, explain: '1/500 的时间是 1/250 的一半，进光少一半，就是暗一档。' },
       { type: 'choice', q: 'ISO 从 100 提到 400，亮了几档？', options: ['2 档', '4 档', '1 档'], answer: 0, explain: '100 → 200 是一档，200 → 400 又是一档，一共 2 档，亮度是原来的 4 倍。' },
-      { type: 'choice', q: '想拍背景虚化的人像，主要调哪个？', options: ['光圈开大（F 数调小）', '快门调快', 'ISO 调高'], answer: 0, explain: '背景虚不虚由光圈决定。F2.8 虚化最强。' },
-      { type: 'choice', q: '拍跑动的小狗总是糊，先改哪个？', options: ['快门调快到 1/1000 左右', '光圈收小', 'ISO 调低'], answer: 0, explain: '动的东西糊，是快门太慢。快门调快以后变暗了，再用光圈或 ISO 补回来。' },
+      { type: 'choice', q: '想拍背景虚化的人像，主要调哪个？', options: ['光圈开大（F 数调小）', '快门调快', 'ISO 调高'], answer: 0, explain: '这支镜头在同机位、同焦距、同对焦距离下，F2.8 的背景最虚。让人物离背景远一些也有帮助。' },
+      { type: 'choice', q: '拍跑动的小狗总是糊，先改哪个？', options: ['快门调快到 1/1000 左右', '光圈收小', 'ISO 调低'], answer: 0, explain: '背景清楚、小狗沿运动方向拖影时，先加快快门。如果背景清楚而小狗整体发虚，也要检查对焦有没有跟上。' },
       { type: 'set_exposure', prompt: '阴天户外，M 档。快门锁在 1/500、ISO 锁在 100。只转光圈，让测光表回到 0。', scene_ev: 12, mode: 'M',
         start: { aperture: 8, shutter: '1/500', iso: 100, ev: 0 }, lock: ['shutter', 'iso', 'ev'], goal: { bias: [-0.3, 0.3] },
         explain: 'F8 比 F2.8 少 3 档光，所以要把光圈开回 F2.8。' },
@@ -512,7 +519,8 @@ expo('L4', '阴天 A 档 F2.8 ISO AUTO → 1/500 ISO100', 'A', 12, { aperture: 2
 expo('L4', '收到 F8 → 1/60 ISO100', 'A', 12, { aperture: 8, iso: 'AUTO' }, { shutter: '1/60', iso: 100 });
 expo('L4', '阴天 S 档 1/1000 ISO AUTO → F2.8 ISO200', 'S', 12, { shutter: '1/1000', iso: 'AUTO' }, { aperture: 2.8, iso: 200 });
 expo('L4', 'S 档加 +1.0 曝光补偿 → ISO400', 'S', 12, { shutter: '1/1000', iso: 'AUTO', ev: 1 }, { aperture: 2.8, iso: 400 });
-expo('L4', '阴天 S 档 1/4 ISO100 → 光圈到头仍过曝', 'S', 12, { shutter: '1/4', iso: 100 }, { warn: '光圈已收到 F22，仍然过曝' });
+expo('L4', '阴天 S 档 1/1000 ISO100 光圈到头仍欠曝', 'S', 12, { shutter: '1/1000', iso: 100 }, { warning: '光圈已开到 F2.8，仍然欠曝' });
+expo('L4', '阴天 S 档 1/4 ISO100 → 光圈到头仍过曝', 'S', 12, { shutter: '1/4', iso: 100 }, { warning: '光圈已收到 F22，仍然过曝' });
 expo('L4', '傍晚 EV9 S 档 1/4 ISO100 → F11', 'S', 9, { shutter: '1/4', iso: 100 }, { aperture: 11 });
 expo('L4', '逆光 EV14 A 档 F2.8 +1.3 → 1/800', 'A', 14, { aperture: 2.8, iso: 'AUTO', ev: 1.3 }, { shutter: '1/800' });
 expo('L4', '晴天 A 档 F8 ISO100 → 1/500', 'A', 15, { aperture: 8, iso: 100 }, { shutter: '1/500' });
@@ -541,7 +549,9 @@ LESSONS.push({
       hl('dial_rear_r', '后拨盘 R：曝光补偿'),
       settings({ ev: 1 }),
       say('确认后拨盘 R 已解锁，转到曝光补偿 **+1.0**，画面亮一档。这个例子中快门不变，相机把 ISO 从 200 提到 400。'),
-      say('**屏幕上的数字闪烁 = 相机已经到极限**，比如光圈开到 F2.8 也不够亮。这时曝光会不准，要换参数。'),
+      hl('dial_rear_l', '快门太快怎么办'),
+      settings({ ev: 0, iso: 100 }),
+      say('把补偿归零，固定 **ISO 100**，快门仍是 1/1000 秒。现在光圈开到 F2.8 也不够亮，真机上光圈值会闪烁。把快门放慢到 1/500 秒，或者恢复 ISO AUTO。'),
     ]},
     { kind: 'read', markdown: `## 选 A 还是选 S
 
@@ -596,7 +606,7 @@ P、A、S 档可用曝光补偿。M 档需要 ISO AUTO，智能自动无法调�
 | A 档 | 快门速度 | 在当前光线下，可用快门速度范围内无法得到合适曝光 | 调光圈或 ISO，直到读数停止闪烁 |
 | S 档 | 光圈 | 光圈到 F2.8 仍然欠曝，或者到 F22 仍然过曝 | 调快门或 ISO |` },
     { kind: 'practice', items: [
-      { type: 'choice', q: '想拍背景虚化的人像，用哪个档？', options: ['A 档，光圈开到 F2.8', 'S 档，快门 1/1000', 'AUTO'], answer: 0, explain: '背景虚化由光圈决定，A 档让你直接控制光圈。' },
+      { type: 'choice', q: '想拍背景虚化的人像，用哪个档？', options: ['A 档，光圈开到 F2.8', 'S 档，快门 1/1000', 'AUTO'], answer: 0, explain: 'A 档让你直接控制光圈。保持机位和焦距不变，用 F2.8 与 F8 各拍一张，比较背景里的细节。' },
       { type: 'choice', q: '拍篮球比赛，要把动作定格？', options: ['S 档，快门 1/1000 左右', 'A 档 F8', 'P 档'], answer: 0, explain: '定格靠快门速度，S 档让你直接控制快门。' },
       { type: 'choice', q: '室内用 A 档 F8 拍，照片出现手抖的重影，最可能的原因？', options: ['相机为了补光把快门放得太慢', '光圈太大', 'ISO 太低导致对焦失败'], answer: 0, explain: '看照片的快门读数。可以开大光圈，或用 ISO AUTO 并在「ISO AUTO最小速度」中选择适合手持的速度。' },
       { type: 'choice', q: '拍雪景，照片总是灰蒙蒙的，应该？', options: ['曝光补偿往 + 调', '曝光补偿往 − 调', '快门调快'], answer: 0, explain: '相机把大片白雪当成中等亮度，压暗了。往 + 补偿，雪才是白的。' },
@@ -611,7 +621,7 @@ P、A、S 档可用曝光补偿。M 档需要 ISO AUTO，智能自动无法调�
         explain: '后拨盘 R 往 + 转 3–5 格。A 档下光圈不变，相机放慢快门，比如从 1/2000 放慢到 1/800。代价是背后的天空会更亮。' },
     ]},
     { kind: 'task', title: 'A 档拍虚化人像，S 档拍流水', photos: 2, complete_by: 'ai',
-      steps: ['A 档、F2.8、焦距 70mm，人离你 2 米左右、背景在 10 米以外，拍一张半身人像', 'S 档、快门 1/4 秒或更慢，ISO 100，拍流水：水龙头、喷泉、小溪都行。相机放在三脚架上，或者靠在栏杆上', '光线太亮快门放不慢时，换到阴天、傍晚或树荫下', '两张都上传'],
+      steps: ['A 档、F2.8、焦距 70mm，人离你 2 米左右、背景在 10 米以外，拍一张半身人像', 'S 档、快门 1/4 秒或更慢，ISO 100，拍流水：水龙头、喷泉、小溪都行。相机放在三脚架上，或者靠在栏杆上', '如果水面一片白、缺少细节，换到傍晚或树荫下再拍', '先选人像，再选流水。顺序反了就把人像前移到第一张'],
       success_criteria: '人像背景明显虚化，人脸清楚；流水有拉丝感，静止的部分清楚',
       ai_rubric: ['照片 1：EXIF 是 A 档，光圈 F4 或更大（F 数更小），背景明显虚化，人脸清楚', '照片 2：EXIF 是 S 档，快门 1/4 秒或更慢，水流有拉丝感，石头、栏杆等静止部分清楚', '如果流水照片整体糊，指出是相机没放稳；如果过曝，指出光线太强、应该换时间拍'] },
   ],
@@ -725,7 +735,7 @@ LESSONS.push({
       { type: 'choice', q: '广域拍人却对到了后面的树上，怎么让相机优先找人？', options: ['确认「AF中的被摄体识别」为开，「识别目标」为人', '把 ISO 调高', '把快门调快'], answer: 0, explain: '这两项都在对焦菜单的「被摄体识别」分组。也可以用「点: M」把框直接移到人脸上。' },
     ]},
     { kind: 'task', title: '用 AF-C 和眼部对焦拍走动的人', photos: 2, complete_by: 'ai',
-      steps: ['A 档、F2.8、ISO AUTO，按 C3 选 AF-C，按 C2 选广域', '在 MENU › 对焦 › 被摄体识别 › AF中的被摄体识别 确认「开」，然后在同组「识别目标」选「人」', '按控制拨轮左键打开「拍摄模式」，选「连拍」，用左右键选 Hi+、Hi、Mid 或 Lo', '请朋友从 5 米外朝你走来，半按跟住，眼睛出现识别框后按住快门连拍', '回放放大看眼睛，挑 2 张上传'],
+      steps: ['A 档、F2.8、ISO AUTO，按 C3 选 AF-C，按 C2 选广域', '在 MENU › 对焦 › 被摄体识别 › AF中的被摄体识别 确认「开」，然后在同组「识别目标」选「人」', '按控制拨轮左键打开「拍摄模式」，选「连拍」，用左右键选 Hi+、Hi、Mid 或 Lo', '请朋友从 5 米外朝你走来，半按跟住，眼睛出现识别框后按住快门连拍', '放大回放，检查睫毛和眼睛边缘。选 2 张上传，拍摄意图里可补充对焦模式和识别框位置'],
       success_criteria: '人在走动，眼睛依然清楚',
       ai_rubric: ['能读到对焦模式时核对是否为 AF-C', '放大检查人物眼睛是否清楚，有对焦点信息时核对位置', '若人物有运动拖影，结合 EXIF 快门速度判断。可建议 S 档约 1/250 秒，或在 A 档配 ISO AUTO 时调快「ISO AUTO最小速度」', '如果焦点落在鼻子、耳朵或背景上，给出与照片相符的改法'] },
   ],
@@ -782,9 +792,9 @@ function checkStep(st, where) {
 function solvable(item) {
   const free = k => !(item.lock || []).includes(k);
   const ranges = {
-    aperture: free('aperture') ? EXPO.APS : [item.start.aperture],
-    shutter: free('shutter') ? EXPO.TV3L : [item.start.shutter],
-    iso: free('iso') ? [...EXPO.ISO3, 'AUTO'] : [item.start.iso],
+    aperture: free('aperture') ? apertures : [item.start.aperture],
+    shutter: free('shutter') ? shutters : [item.start.shutter],
+    iso: free('iso') ? [...isoStops, 'AUTO'] : [item.start.iso],
     ev: free('ev') ? [-3, -2.7, -2.3, -2, -1.7, -1.3, -1, -0.7, -0.3, 0, 0.3, 0.7, 1, 1.3, 1.7, 2, 2.3, 2.7, 3] : [item.start.ev ?? 0],
   };
   // A 档不用穷举快门，S 档不用穷举光圈，求解器会算
@@ -796,15 +806,11 @@ function solvable(item) {
   }
   return null;
 }
-function meets(r, g) {
-  if (r.warn) return false;
-  if (g.bias && (r.bias < g.bias[0] - 1e-9 || r.bias > g.bias[1] + 1e-9)) return false;
-  if (g.shutter_max_time && r.t > tOf(g.shutter_max_time) * 1.0001) return false;
-  if (g.shutter_min_time && r.t < tOf(g.shutter_min_time) * 0.9999) return false;
-  if (g.aperture_min && r.aperture < g.aperture_min) return false;
-  if (g.aperture_max && r.aperture > g.aperture_max) return false;
-  if (g.iso_max && r.iso > g.iso_max) return false;
-  return true;
+function meets(r, goal) {
+  for (const time of [goal.shutter_min_time, goal.shutter_max_time]) {
+    if (time != null && !shutters.includes(time)) throw new Error('未知快门目标 ' + time);
+  }
+  return exposureGoalIssue(r, goal) === null;
 }
 
 const ITEM_TYPES = ['find_control', 'choice', 'operate', 'set_exposure'];

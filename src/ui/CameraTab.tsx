@@ -147,14 +147,48 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
     </Button>
   );
   const p = c?.positions ? screen.positions[c.id] : null;
-  const readouts = [
-    ['模式', screen.mode],
-    ['光圈', 'F' + screen.aperture],
-    ['快门', screen.shutter],
-    ['ISO', (screen.auto ? 'A' : '') + screen.iso],
-    ['补偿', formatEV(screen.ev)],
-    ['焦距', screen.focal + 'mm'],
-  ];
+  const playing = screen.overlay === 'play';
+  const enlarged = playing && screen.zoom > 1;
+  const reading = playing ? screen.playback : screen;
+  const readouts = reading
+    ? [
+        [playing ? '回放模式' : '模式', reading.mode],
+        ['光圈', 'F' + reading.aperture],
+        ['快门', reading.shutter],
+        ['ISO', (reading.auto ? 'A' : '') + reading.iso],
+        ['补偿', formatEV(reading.ev)],
+        ['焦距', reading.focal + 'mm'],
+      ]
+    : [];
+  const programDial = c?.id === 'dial_front' || c?.id === 'dial_rear_l';
+  const playControl =
+    programDial ||
+    ['dial_rear_r', 'wheel', 'btn_afon', 'btn_menu', 'btn_center', 'btn_play'].includes(
+      c?.id ?? '',
+    );
+  const directionLabels: Record<string, string> =
+    c?.id !== 'wheel'
+      ? {up: '上', down: '下', left: '左', right: '右'}
+      : enlarged
+      ? {up: '向上移动', down: '向下移动', left: '向左移动', right: '向右移动'}
+      : playing
+      ? {left: '左 · 上一张', right: '右 · 下一张'}
+      : {
+          up: '上 · DISP',
+          down: '下',
+          left: camera.capture === '照片' ? '左 · 拍摄模式' : '左 · 自拍定时',
+          right: '右 · ISO',
+        };
+  const instruction =
+    playing && playControl
+      ? !screen.playback
+        ? '按回放键返回拍摄。'
+        : enlarged
+        ? '转动控制拨轮调倍率，按四向键移动。转前转盘或后转盘可保持倍率换片，按中央或 MENU 退出放大。'
+        : '转动控制拨轮或按左右键换片，按 AF-ON 放大检查合焦位置。'
+      : camera.mode === 'P' && camera.capture === '照片' && programDial
+      ? '转动前转盘或后转盘 L 进入 P*。观察光圈与快门如何配合，保持相同的目标曝光。切出 P 档或关机即可取消。'
+      : c?.beginner_tip;
   return (
     <View style={s.screen}>
       <View style={[s.spread, {paddingHorizontal: 15, paddingVertical: 9}]}>
@@ -200,7 +234,7 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
           </ScrollView>
         </View>
       )}
-      {!quiz && (
+      {!quiz && reading && (
         <View>
           <ScrollView
             horizontal
@@ -223,8 +257,10 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
           <Txt style={{flex: 1}}>
             {!camera.power
               ? '请先打开电源'
+              : playing
+              ? '本演示仅在拍摄画面支持切换 DISP'
               : camera.overlay
-              ? '请先退出回放或菜单再切换显示'
+              ? '请先退出菜单再切换显示'
               : displays[camera.display]}
           </Txt>
           <Button
@@ -253,8 +289,20 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
               {closeUp ? '查看整机' : '近看部件'}
             </Button>
           </View>
-          <Txt>{c.default_function}</Txt>
-          <Txt style={s.sub}>{c.beginner_tip}</Txt>
+          <Txt>
+            {playing && playControl
+              ? screen.playback
+                ? '正在回放第 ' +
+                  screen.photoNumber +
+                  ' / ' +
+                  screen.photoCount +
+                  ' 张 · ' +
+                  screen.zoom +
+                  '×'
+                : '请先拍一张照片。'
+              : c.default_function}
+          </Txt>
+          <Txt style={s.sub}>{instruction}</Txt>
           {p && <Txt style={{color: color.accent}}>当前档位　{p}</Txt>}
           <View style={s.wrap}>
             {camera.choice ? (
@@ -287,21 +335,11 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
                 {c.id === 'btn_ael' && chip('松开', c.id, 'release')}
                 {c.id === 'dial_rear_r' &&
                   chip(camera.rearLock ? '解锁拨盘' : '锁定拨盘', c.id, 'lock')}
-                {c.press_directions
-                  ?.filter((d) => d !== 'center')
-                  .map((d) =>
-                    chip(
-                      {up: '上', down: '下', left: '左', right: '右'}[d as 'up'] +
-                        (c.id === 'wheel'
-                          ? {up: ' · DISP', down: '', left: ' · 拍摄模式', right: ' · ISO'}[
-                              d as 'up'
-                            ]
-                          : ''),
-                      c.id,
-                      d as Operation,
-                    ),
-                  )}
-                {c.id === 'wheel' && chip('中央确认', 'btn_center', 'click')}
+                {c.press_directions?.map((d) =>
+                  directionLabels[d] ? chip(directionLabels[d], c.id, d as Operation) : null,
+                )}
+                {c.id === 'wheel' &&
+                  chip(enlarged ? '中央 · 退出放大' : '中央确认', 'btn_center', 'click')}
               </>
             )}
           </View>

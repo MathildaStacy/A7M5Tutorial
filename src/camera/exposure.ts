@@ -37,7 +37,7 @@ export function nearestStop(stops: readonly number[], target: number) {
 export function allowsCompensation(mode: Mode, iso: Iso) {
   return mode !== 'AUTO' && (mode !== 'M' || iso === 'AUTO');
 }
-export function solve(p: ExposureSettings) {
+export function solve(p: ExposureSettings, programShift = 0) {
   const ev = allowsCompensation(p.mode, p.iso) ? p.ev : 0;
   const target = p.scene_ev - ev;
   const auto = p.iso === 'AUTO' || p.mode === 'AUTO';
@@ -62,6 +62,10 @@ export function solve(p: ExposureSettings) {
     if (p.mode === 'P' || p.mode === 'AUTO')
       aperture = target >= 14 ? 8 : target >= 11 ? 5.6 : target >= 8 ? 4 : 2.8;
     if (auto) iso = clamp((100 * aperture ** 2 * 60) / 2 ** target, 100, 12800);
+    // Keep the program's ISO and exchange aperture for shutter time at the same EV.
+    if (p.mode === 'P' && programShift)
+      aperture =
+        apertures[clamp(apertures.indexOf(aperture) + programShift, 0, apertures.length - 1)];
     time = aperture ** 2 / (2 ** target * (iso / 100));
     if (time < 1 / 8000) warning = '快门已到 1/8000，仍然过曝';
     if (time > 30) warning = '快门已到 30 秒，仍然欠曝';
@@ -75,3 +79,37 @@ export function solve(p: ExposureSettings) {
   return {aperture, shutter: shutters[times.indexOf(time)], iso, bias, ev, auto, warning};
 }
 export const formatEV = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n).toFixed(1);
+
+export interface ExposureGoal {
+  bias?: number[];
+  aperture_min?: number;
+  aperture_max?: number;
+  shutter_min_time?: string;
+  shutter_max_time?: string;
+  iso_max?: number;
+}
+
+// Used by both the lesson generator and interactive exercises.
+export function exposureGoalIssue(r: ReturnType<typeof solve>, goal: ExposureGoal) {
+  if (r.warning) return r.warning;
+  if (goal.aperture_min != null && r.aperture < goal.aperture_min)
+    return `目前是 F${r.aperture}，请收小光圈，把 F 数调到 ${goal.aperture_min} 或更大。`;
+  if (goal.aperture_max != null && r.aperture > goal.aperture_max)
+    return `目前是 F${r.aperture}，请开大光圈，把 F 数调到 ${goal.aperture_max} 或更小。`;
+  const t = seconds(r.shutter);
+  if (goal.shutter_min_time && t < seconds(goal.shutter_min_time))
+    return `目前是 ${r.shutter}，请把快门放慢到 ${goal.shutter_min_time} 或更慢。`;
+  if (goal.shutter_max_time && t > seconds(goal.shutter_max_time))
+    return `目前是 ${r.shutter}，请把快门加快到 ${goal.shutter_max_time} 或更快。`;
+  if (goal.iso_max != null && r.iso > goal.iso_max)
+    return `目前是 ISO ${r.iso}，请把 ISO 降到 ${goal.iso_max} 或更低。`;
+  // Match the one-decimal meter shown to the learner and used by lessons/build.cjs.
+  const bias = Number(r.bias.toFixed(1));
+  if (goal.bias && (bias < goal.bias[0] || bias > goal.bias[1])) {
+    const [low, high] = goal.bias;
+    return `测光 ${formatEV(bias)} EV，目标是 ${formatEV(low)} 到 ${formatEV(high)} EV，${
+      bias < low ? '还要调亮' : '还要调暗'
+    }。`;
+  }
+  return null;
+}

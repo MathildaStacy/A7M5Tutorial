@@ -179,9 +179,35 @@
           }
         },
         {
+          "tool": "highlight_control",
+          "args": {
+            "control_ids": [
+              "dial_rear_l"
+            ],
+            "note": "快门太快怎么办",
+            "style": "pulse"
+          }
+        },
+        {
+          "tool": "set_virtual_settings",
+          "args": {
+            "scene_ev": null,
+            "mode": null,
+            "aperture": null,
+            "shutter": null,
+            "iso": 100,
+            "ev": 0,
+            "focal": null,
+            "focus_mode": null,
+            "focus_area": null,
+            "wb": null,
+            "drive": null
+          }
+        },
+        {
           "tool": "say_to_user",
           "args": {
-            "text": "**屏幕上的数字闪烁 = 相机已经到极限**，比如光圈开到 F2.8 也不够亮。这时曝光会不准，要换参数。"
+            "text": "把补偿归零，固定 **ISO 100**，快门仍是 1/1000 秒。现在光圈开到 F2.8 也不够亮，真机上光圈值会闪烁。把快门放慢到 1/500 秒，或者恢复 ISO AUTO。"
           }
         }
       ]
@@ -202,7 +228,7 @@
             "AUTO"
           ],
           "answer": 0,
-          "explain": "背景虚化由光圈决定，A 档让你直接控制光圈。"
+          "explain": "A 档让你直接控制光圈。保持机位和焦距不变，用 F2.8 与 F8 各拍一张，比较背景里的细节。"
         },
         {
           "type": "choice",
@@ -335,8 +361,8 @@
       "steps": [
         "A 档、F2.8、焦距 70mm，人离你 2 米左右、背景在 10 米以外，拍一张半身人像",
         "S 档、快门 1/4 秒或更慢，ISO 100，拍流水：水龙头、喷泉、小溪都行。相机放在三脚架上，或者靠在栏杆上",
-        "光线太亮快门放不慢时，换到阴天、傍晚或树荫下",
-        "两张都上传"
+        "如果水面一片白、缺少细节，换到傍晚或树荫下再拍",
+        "先选人像，再选流水。顺序反了就把人像前移到第一张"
       ],
       "success_criteria": "人像背景明显虚化，人脸清楚；流水有拉丝感，静止的部分清楚",
       "ai_rubric": [

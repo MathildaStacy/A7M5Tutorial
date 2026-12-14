@@ -6,6 +6,8 @@ export function createScreen(canvas: HTMLCanvasElement, help: HTMLElement) {
   const c = canvas.getContext('2d')!;
   canvas.width = 1024;
   canvas.height = 683;
+  let captured: HTMLCanvasElement | undefined;
+  let frameKey = '';
   const hits: {x: number; y: number; w: number; h: number; text: string}[] = [];
   function ink(text: string, x: number, y: number, size = 25, color = '#f5f5f5') {
     c.fillStyle = color;
@@ -59,13 +61,50 @@ export function createScreen(canvas: HTMLCanvasElement, help: HTMLElement) {
         ink('尚无照片，按快门拍一张', 250, 342, 38);
         return;
       }
-      drawScene(c, 1024, 683, p.aperture, p.focal * s.zoom, p.bias);
+      // Crop one full-resolution frame. Zooming must not change the simulated optics.
+      if (!captured) {
+        captured = document.createElement('canvas');
+        captured.width = canvas.width;
+        captured.height = canvas.height;
+      }
+      const key = [p.aperture, p.focal, p.bias].join('/');
+      if (key !== frameKey) {
+        drawScene(
+          captured.getContext('2d')!,
+          canvas.width,
+          canvas.height,
+          p.aperture,
+          p.focal,
+          p.bias,
+        );
+        frameKey = key;
+      }
+      const w = canvas.width / s.zoom;
+      const h = canvas.height / s.zoom;
+      c.drawImage(
+        captured,
+        s.zoomCenter[0] * canvas.width - w / 2,
+        s.zoomCenter[1] * canvas.height - h / 2,
+        w,
+        h,
+        0,
+        0,
+        canvas.width,
+        canvas.height,
+      );
       field(
-        '▶ 回放  ' + (p.protected ? '已保护  ' : '') + '×' + s.zoom,
+        '▶ 回放  ' +
+          s.photoNumber +
+          '/' +
+          s.photoCount +
+          '  ' +
+          (p.protected ? '已保护  ' : '') +
+          '×' +
+          s.zoom,
         18,
         18,
-        300,
-        'AF-ON 可放大检查照片',
+        420,
+        s.zoom > 1 ? '转动控制拨轮调整倍率，按四向键移动，按中央退出。' : '按 AF-ON 放大检查照片。',
       );
       field(
         p.shutter + '   F' + p.aperture + '   ISO ' + p.iso,
@@ -77,13 +116,21 @@ export function createScreen(canvas: HTMLCanvasElement, help: HTMLElement) {
       return;
     }
     drawScene(c, 1024, 683, s.aperture, s.focal, s.bias);
-    const fx = 512 + s.focusPoint[0] * 90,
-      fy = 342 + s.focusPoint[1] * 70;
+    const fx = canvas.width * s.focusCenter[0],
+      fy = canvas.height * s.focusCenter[1];
     c.strokeStyle = s.focused ? '#49da95' : '#f6f6ee';
     c.lineWidth = 3;
     c.strokeRect(fx - 42, fy - 35, 84, 70);
     if (s.display === 1) return;
-    field(s.mode, 18, 12, 85, '拍摄模式由机顶模式转盘决定。');
+    field(
+      s.mode,
+      18,
+      12,
+      85,
+      s.mode === 'P*'
+        ? '程序转换会同时调整光圈和快门，保持相同的目标曝光。'
+        : '拍摄模式由机顶模式转盘决定。',
+    );
     field(
       s.recording ? '● REC' : s.capture,
       110,

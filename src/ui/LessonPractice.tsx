@@ -6,7 +6,7 @@ import {formatEV} from '../camera/exposure';
 import {views, type ViewName} from '../bridge/camera';
 import {
   applyLessonSettings,
-  exposureMatches,
+  exposureIssue,
   operationMatches,
   type Question,
 } from '../lessons/engine';
@@ -28,10 +28,14 @@ export function LessonPractice({
   items,
   start,
   onAdvance,
+  onAttempt,
+  finishLabel = '完成练习',
 }: {
   items: Question[];
   start: number;
   onAdvance: (count: number) => void;
+  onAttempt?: (index: number, correct: boolean) => void;
+  finishLabel?: string;
 }) {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [index, setIndex] = useState(start);
@@ -42,6 +46,7 @@ export function LessonPractice({
   const [feedback, setFeedback] = useState<{correct: boolean; text: string} | null>(null);
   const [touched, setTouched] = useState(false);
   const [answer, setAnswer] = useState<number | null>(null);
+  const lastAnswer = useRef<string | number | null>(null);
   const liveCamera = useRef(camera);
   liveCamera.current = camera;
   const choosing = !!camera.choice;
@@ -60,8 +65,15 @@ export function LessonPractice({
   }, [item]);
   const useModel = item.type === 'find_control' || item.type === 'operate';
   const screen = screenState(camera);
+  function answerQuestion(correct: boolean, text: string, selection?: string | number) {
+    if (selection !== undefined && lastAnswer.current === selection) return;
+    lastAnswer.current = selection ?? null;
+    setFeedback({correct, text});
+    onAttempt?.(index, correct);
+  }
   function reset(next: number) {
     scroll.current?.scrollTo({y: 0, animated: false});
+    lastAnswer.current = null;
     setIndex(next);
     setCamera(startCamera(items[next]));
     setView(initialView(items[next]));
@@ -82,21 +94,28 @@ export function LessonPractice({
     if (next.choice && !current.choice) setView('back');
     setCamera(next);
     setTouched(true);
-    setFeedback(
-      operationMatches(next, item.expect)
-        ? {correct: true, text: '相机已调到题目要求的设置。'}
-        : null,
-    );
+    if (!operationMatches(next, item.expect)) setFeedback(null);
+    else if (!operationMatches(current, item.expect))
+      answerQuestion(true, '相机已调到题目要求的设置。');
   }
   function pick(id: string) {
     if (item.type === 'find_control')
-      setFeedback({
-        correct: id === item.target,
-        text:
-          id === item.target
-            ? byId[id].default_function
-            : '你点到了' + byId[id].name + '。提示：' + byId[item.target].where,
-      });
+      answerQuestion(
+        id === item.target,
+        id === item.target
+          ? byId[id].default_function
+          : '你点到了' + byId[id].name + '。目标在' + byId[item.target].where + '。',
+        id,
+      );
+  }
+  function checkExposure() {
+    if (item.type !== 'set_exposure') return;
+    const issue = exposureIssue(camera, item.goal);
+    const explanation =
+      !issue && camera.iso === 'AUTO' && !item.lock.includes('iso')
+        ? `相机自动选了 ISO ${screen.iso}。也可以重做这题，试着手动调到这个数值。`
+        : item.explain;
+    answerQuestion(!issue, issue ? issue + '\n' + explanation : explanation);
   }
   return (
     <ScrollView ref={scroll} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
@@ -159,7 +178,7 @@ export function LessonPractice({
               active={answer === i}
               onPress={() => {
                 setAnswer(i);
-                setFeedback({correct: i === item.answer, text: item.explain});
+                answerQuestion(i === item.answer, item.explain, i);
               }}
             >
               {option}
@@ -192,15 +211,26 @@ export function LessonPractice({
               </Button>
             )}
           </View>
-          {!feedback && (
-            <Button
-              disabled={!touched}
-              onPress={() =>
-                setFeedback({correct: operationMatches(camera, item.expect), text: item.hint})
-              }
-            >
-              检查操作
-            </Button>
+          {camera.choice ? (
+            <Txt style={s.sub}>用控制拨轮选好后，按中央按钮或「确认选择」让设置生效。</Txt>
+          ) : (
+            !feedback && (
+              <Button
+                disabled={!touched}
+                onPress={() => {
+                  const correct = operationMatches(camera, item.expect);
+                  const hint = item.expect.mode
+                    ? `目前是 ${screen.mode} 档，继续转动模式转盘到 ${item.expect.mode} 档。`
+                    : '重新按下' + byId[item.control].name + '，选好后按中央按钮确认。';
+                  answerQuestion(
+                    correct,
+                    correct ? '相机已调到题目要求的设置。' : hint + item.hint,
+                  );
+                }}
+              >
+                检查操作
+              </Button>
+            )
           )}
         </Card>
       )}
@@ -218,14 +248,7 @@ export function LessonPractice({
               setFeedback(null);
             }}
           />
-          <Button
-            onPress={() =>
-              setFeedback({
-                correct: exposureMatches(camera, item.goal),
-                text: screen.warning || item.explain,
-              })
-            }
-          >
+          <Button disabled={!!feedback} onPress={checkExposure}>
             检查曝光
           </Button>
         </Card>
@@ -236,20 +259,22 @@ export function LessonPractice({
             accessibilityLiveRegion="polite"
             style={{color: feedback.correct ? color.good : color.accent}}
           >
-            {feedback.correct ? '答对了' : '再看一下'}
+            {feedback.correct ? '答对了' : '再试一次，也可以继续'}
           </Txt>
           <Txt>{feedback.text}</Txt>
           <View style={s.wrap}>
-            <Button onPress={() => reset(index)}>重做这题</Button>
+            <Button primary={!feedback.correct} onPress={() => reset(index)}>
+              重做这题
+            </Button>
             <Button
-              primary
+              primary={feedback.correct}
               onPress={() => {
                 const next = index + 1;
                 onAdvance(next);
                 if (next < items.length) reset(next);
               }}
             >
-              {index === items.length - 1 ? '完成练习' : '下一题'}
+              {index === items.length - 1 ? finishLabel : '下一题'}
             </Button>
           </View>
         </Card>

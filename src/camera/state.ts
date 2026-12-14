@@ -27,7 +27,13 @@ export const operations = [
 export type Operation = (typeof operations)[number];
 type Field = 'iso' | 'drive' | 'focusMode' | 'focusArea' | 'whiteBalance' | 'movieTimer' | 'delete';
 type Choice = {field: Field; title: string; options: string[]; index: number};
-type Photo = ReturnType<typeof solve> & {focal: number; protected: boolean};
+type Point = [number, number];
+type Photo = ReturnType<typeof solve> & {
+  mode: Mode | 'P*';
+  focal: number;
+  protected: boolean;
+  focusCenter: Point;
+};
 export interface CameraState extends ExposureSettings {
   power: boolean;
   focal: number;
@@ -46,7 +52,7 @@ export interface CameraState extends ExposureSettings {
   drive: string;
   display: number;
   touch: boolean;
-  focusPoint: [number, number];
+  focusPoint: Point;
   focused: boolean;
   ael: boolean;
   recording: boolean;
@@ -57,6 +63,8 @@ export interface CameraState extends ExposureSettings {
   photos: Photo[];
   photoIndex: number;
   zoom: number;
+  zoomCenter: Point;
+  programShift: number;
   turns: Record<string, number>;
   notice: string;
 }
@@ -96,6 +104,8 @@ export function initialCamera(): CameraState {
     photos: [],
     photoIndex: 0,
     zoom: 1,
+    zoomCenter: [0.5, 0.5],
+    programShift: 0,
     turns: {},
     notice: '',
   };
@@ -127,10 +137,12 @@ function confirm(s: CameraState, choice: Choice) {
       s.iso = value === 'AUTO' ? 'AUTO' : Number(value);
       break;
     case 'focusMode':
+      s.focused = false;
       if (s.capture === '照片') s.focusMode = value;
       else s.movieFocus = value;
       break;
     case 'focusArea':
+      s.focused = false;
       s.focusArea = value;
       s.focusPoint = [0, 0];
       break;
@@ -138,7 +150,7 @@ function confirm(s: CameraState, choice: Choice) {
       if (value === '删除') {
         s.photos = s.photos.filter((_, i) => i !== s.photoIndex);
         s.photoIndex = Math.max(0, Math.min(s.photoIndex, s.photos.length - 1));
-        s.zoom = 1;
+        zoomAt(s, 1);
       }
       break;
     default:
@@ -147,7 +159,58 @@ function confirm(s: CameraState, choice: Choice) {
   s.choice = null;
 }
 export const metering = (s: CameraState) =>
-  solve({...s, aperture: s.ring === 'A' ? s.aperture : Number(s.ring)});
+  solve({...s, aperture: s.ring === 'A' ? s.aperture : Number(s.ring)}, s.programShift);
+const modeLabel = (s: CameraState) => (s.mode === 'P' && s.programShift ? ('P*' as const) : s.mode);
+
+// Sony ILCE-7M5 guide: program_shift. The curve and stops are the simulator's.
+function shiftProgram(s: CameraState, dir: number) {
+  if (s.capture !== '照片') {
+    s.notice = '程序转换仅用于静止影像拍摄';
+    return;
+  }
+  const base = metering({...s, programShift: 0});
+  const next = apertures.indexOf(metering(s).aperture) + dir;
+  const programShift = next - apertures.indexOf(base.aperture);
+  if (next < 0 || next >= apertures.length || metering({...s, programShift}).warning) {
+    s.notice = '当前亮度下已到程序转换范围的边界，试试反向转动。';
+    return;
+  }
+  s.programShift = programShift;
+}
+
+const movable = (s: CameraState) =>
+  !['广域', '中间固定', '跟踪: 广域', '跟踪: 中间固定'].includes(effectiveArea(s));
+
+// Use the same normalized frame coordinates for acquisition and playback.
+function focusCenter(s: CameraState): Point {
+  if (!movable(s)) return [0.5, 0.5];
+  return [0.5 + s.focusPoint[0] * (90 / 1024), 0.5 + s.focusPoint[1] * (70 / 683)];
+}
+function zoomAt(s: CameraState, zoom: number, [x, y]: Point = s.zoomCenter) {
+  s.zoom = clamp(zoom, 1, 8);
+  const edge = 0.5 / s.zoom;
+  s.zoomCenter = [clamp(x, edge, 1 - edge), clamp(y, edge, 1 - edge)];
+}
+function switchPhoto(s: CameraState, dir: number) {
+  if (s.photos.length) s.photoIndex = (s.photoIndex + dir + s.photos.length) % s.photos.length;
+}
+function playbackWheel(s: CameraState, op: Operation, dir: number) {
+  if (s.zoom === 1) {
+    if (['plus', 'minus', 'left', 'right'].includes(op)) switchPhoto(s, dir);
+    else s.notice = '本演示中可转动拨轮或按左右键换片。';
+    return;
+  }
+  if (op === 'plus' || op === 'minus') zoomAt(s, s.zoom * 2 ** dir);
+  else {
+    const [x, y] = s.zoomCenter;
+    const step = 0.25 / s.zoom;
+    zoomAt(s, s.zoom, [
+      x + (Number(op === 'right') - Number(op === 'left')) * step,
+      y + (Number(op === 'down') - Number(op === 'up')) * step,
+    ]);
+  }
+}
+
 export function act(current: CameraState, id: string, op: Operation = 'click'): CameraState {
   const s = {...current, notice: ''};
   const dir = ['minus', 'left', 'up'].includes(op) ? -1 : 1;
@@ -172,21 +235,36 @@ export function act(current: CameraState, id: string, op: Operation = 'click'): 
   }
   s.choice = null;
   const mode = ['1', '2', '3'].includes(s.mode) ? 'A' : s.mode;
+  if (
+    s.overlay === 'play' &&
+    ['dial_front', 'dial_rear_l', 'dial_rear_r'].includes(id) &&
+    !(id === 'dial_rear_r' && (op === 'lock' || s.rearLock))
+  ) {
+    if (s.zoom > 1) {
+      switchPhoto(s, dir);
+      s.turns = {...s.turns, [id]: (s.turns[id] ?? 0) + dir};
+    } else s.notice = '本演示中请转动控制拨轮换片。';
+    return s;
+  }
   switch (id) {
     case 'card_door':
       s.cardDoorOpen = !s.cardDoorOpen;
       break;
     case 'power':
       s.power = !s.power;
+      s.programShift = 0;
       s.focused = false;
       s.ael = false;
       s.recording = false;
       s.overlay = null;
       break;
     case 'mode_dial':
+      s.programShift = 0;
+      s.focused = false;
       s.mode = step(positions(id), s.mode, dir, true) as Mode;
       break;
     case 'mode_switch':
+      s.programShift = 0;
       s.capture = step(positions(id), s.capture, dir, true);
       s.overlay = null;
       s.focused = false;
@@ -198,7 +276,8 @@ export function act(current: CameraState, id: string, op: Operation = 'click'): 
       else if (mode === 'A' || mode === 'M') {
         if (s.ring === 'A') s.aperture = step(apertures, s.aperture, dir);
         else s.notice = '光圈由镜头光圈环控制';
-      } else s.notice = mode === 'P' ? 'P 档自动组合快门和光圈' : '智能自动由相机选择曝光';
+      } else if (mode === 'P') shiftProgram(s, dir);
+      else s.notice = '智能自动由相机选择曝光';
       break;
     case 'dial_rear_r':
       if (op === 'lock') s.rearLock = !s.rearLock;
@@ -208,8 +287,7 @@ export function act(current: CameraState, id: string, op: Operation = 'click'): 
       else s.notice = '当前模式无法调整曝光补偿';
       break;
     case 'wheel':
-      if (s.overlay === 'play' && s.photos.length)
-        s.photoIndex = (s.photoIndex + dir + s.photos.length) % s.photos.length;
+      if (s.overlay === 'play') playbackWheel(s, op, dir);
       else if (s.overlay !== null) break;
       else if (op === 'up') s.display = (s.display + 1) % displays.length;
       else if (op === 'right' && mode !== 'AUTO')
@@ -262,25 +340,38 @@ export function act(current: CameraState, id: string, op: Operation = 'click'): 
       else s.notice = '回放时 AEL 可查看影像索引';
       break;
     case 'btn_afon':
-      if (s.overlay === 'play' && s.photos.length) s.zoom = clamp(s.zoom * 2, 1, 8);
-      else s.focused = op !== 'release' && effectiveFocus(s) !== 'MF';
+      if (s.overlay === 'play') {
+        const photo = s.photos[s.photoIndex];
+        if (photo) zoomAt(s, s.zoom * 2, s.zoom === 1 ? photo.focusCenter : s.zoomCenter);
+        else s.notice = '请先拍一张照片再放大检查。';
+      } else s.focused = op !== 'release' && effectiveFocus(s) !== 'MF';
       break;
     case 'shutter':
       s.overlay = null;
+      zoomAt(s, 1);
       s.focused = op !== 'release' && effectiveFocus(s) !== 'MF';
       if (op !== 'half' && op !== 'release') {
-        s.photos = [...s.photos, {...metering(s), focal: s.focal, protected: false}];
+        s.photos = [
+          ...s.photos,
+          {
+            ...metering(s),
+            mode: modeLabel(s),
+            focal: s.focal,
+            protected: false,
+            focusCenter: s.focused ? focusCenter(s) : [0.5, 0.5],
+          },
+        ];
         s.photoIndex = s.photos.length - 1;
-        s.zoom = 1;
         s.notice = '已拍摄，按回放键查看';
       }
       break;
     case 'btn_play':
       s.overlay = s.overlay === 'play' ? null : 'play';
-      s.zoom = 1;
+      zoomAt(s, 1);
       break;
     case 'btn_menu':
-      s.overlay = s.overlay === 'menu' ? null : 'menu';
+      if (s.overlay === 'play' && s.zoom > 1) zoomAt(s, 1);
+      else s.overlay = s.overlay === 'menu' ? null : 'menu';
       break;
     case 'btn_fn':
       if (s.overlay === 'fn') s.overlay = s.fnReturn;
@@ -290,7 +381,7 @@ export function act(current: CameraState, id: string, op: Operation = 'click'): 
       }
       break;
     case 'btn_center':
-      if (s.overlay === 'play') s.zoom = 1;
+      if (s.overlay === 'play') zoomAt(s, 1);
       else if (s.overlay === 'fn') s.overlay = s.fnReturn;
       else s.overlay = null;
       break;
@@ -298,18 +389,22 @@ export function act(current: CameraState, id: string, op: Operation = 'click'): 
       s.recording = !s.recording;
       break;
     case 'joystick': {
-      const canMove = !['广域', '中间固定', '跟踪: 广域', '跟踪: 中间固定'].includes(
-        effectiveArea(s),
-      );
+      const canMove = movable(s);
       if (op === 'click') {
         s.focusPoint = [0, 0];
-        s.focused = effectiveFocus(s) !== 'MF';
-      } else if (canMove)
+        s.focused = !canMove && effectiveFocus(s) !== 'MF';
+        if (canMove)
+          s.notice =
+            effectiveFocus(s) === 'MF'
+              ? '对焦框已回到中央。手动对焦时请转动镜头对焦环。'
+              : '对焦框已回到中央，半按快门再对焦。';
+      } else if (canMove) {
+        s.focused = false;
         s.focusPoint = [
           clamp(s.focusPoint[0] + Number(op === 'right') - Number(op === 'left'), -3, 3),
           clamp(s.focusPoint[1] + Number(op === 'down') - Number(op === 'up'), -2, 2),
         ];
-      else s.notice = '当前区域固定，选择点或区后再移动';
+      } else s.notice = '当前区域固定，选择点或区后再移动';
       break;
     }
     case 'ring_zoom':
@@ -361,7 +456,7 @@ export function screenState(s: CameraState) {
   };
   return {
     ...exposure,
-    mode: s.mode,
+    mode: modeLabel(s),
     power: s.power,
     cardDoorOpen: s.cardDoorOpen,
     focal: s.focal,
@@ -371,6 +466,7 @@ export function screenState(s: CameraState) {
     area: effectiveArea(s),
     wb: s.mode === 'AUTO' ? '自动' : s.whiteBalance,
     focusPoint: s.focusPoint,
+    focusCenter: focusCenter(s),
     focused: s.focused,
     capture: s.capture,
     recording: s.recording,
@@ -379,7 +475,10 @@ export function screenState(s: CameraState) {
     overlay: s.overlay,
     choice: s.choice ? {title: s.choice.title, value: s.choice.options[s.choice.index]} : null,
     playback: s.photos[s.photoIndex] ?? null,
+    photoNumber: s.photos.length ? s.photoIndex + 1 : 0,
+    photoCount: s.photos.length,
     zoom: s.zoom,
+    zoomCenter: s.zoomCenter,
     turns: s.turns,
     positions: positionsById,
   };

@@ -142,3 +142,34 @@ test('缺少照片或模型只说完成都不能给课程记分', async () => {
     })),
   ).rejects.toThrow('未返回完整');
 });
+
+test('L2 实际拍下 AUTO 与 P 两张照片，回放、放大和退出都有画面', () => {
+  const [auto, half, p, play, zoom, exit] = demoFrames(lessons[2]).map((f) =>
+    screenState(f.camera),
+  );
+  expect(auto.mode).toBe('AUTO');
+  expect(half).toMatchObject({photoCount: 0, focused: true});
+  expect(p).toMatchObject({mode: 'P', photoCount: 1, playback: {mode: 'AUTO'}});
+  expect(play).toMatchObject({
+    overlay: 'play',
+    photoCount: 2,
+    photoNumber: 2,
+    playback: {mode: 'P'},
+    zoom: 1,
+  });
+  expect(zoom.zoom).toBeGreaterThan(1);
+  expect(exit).toMatchObject({overlay: 'play', zoom: 1, photoCount: 2});
+});
+test('L3 读数反映 ISO 提升一档，L4 从自动补偿过渡到真实欠曝状态', () => {
+  const bright = screenState(demoFrames(lessons[3]).at(-1)!.camera);
+  expect(bright).toMatchObject({mode: 'M', iso: 200, shutter: '1/250', aperture: 4, choice: null});
+  expect(bright.bias).toBeCloseTo(1, 1);
+  const frames = demoFrames(lessons[4]).map((f) => screenState(f.camera));
+  expect(frames.at(-2)).toMatchObject({mode: 'S', ev: 1, iso: 400, warning: ''});
+  expect(frames.at(-1)).toMatchObject({
+    mode: 'S',
+    ev: 0,
+    iso: 100,
+    warning: expect.stringContaining('欠曝'),
+  });
+});
