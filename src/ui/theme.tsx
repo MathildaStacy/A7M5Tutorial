@@ -47,6 +47,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      hitSlop={3}
       accessibilityLabel={label ?? children}
       accessibilityState={{selected: active, disabled}}
       disabled={disabled}
@@ -97,6 +98,8 @@ export const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 12,
     minHeight: 38,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   active: {borderColor: color.accent, backgroundColor: color.soft},
   primary: {borderColor: color.accent, backgroundColor: color.accent},

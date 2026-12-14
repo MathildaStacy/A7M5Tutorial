@@ -482,7 +482,10 @@ async function boot() {
     gesture = null;
     orbit.enabled = true;
   });
-  el.ondblclick = () => view('overview');
+  el.ondblclick = () => {
+    view('overview');
+    post({ev: 'resetView'});
+  };
   const pv = new T.Vector3(),
     toward = new T.Vector3();
   function placeTags() {

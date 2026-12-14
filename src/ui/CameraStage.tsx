@@ -11,18 +11,22 @@ const cameraSource = {uri: 'file:///android_asset/camera3d/index.html'};
 const lessonSource = {uri: cameraSource.uri + '?lod=1'};
 type Animation = Omit<Extract<Command, {cmd: 'animate'}>, 'cmd'>;
 
-export function CameraStage({closeUp}: {closeUp: boolean}) {
-  const {camera, selected, view, labels, lcd, quiz, animation} = useAcademy();
-  const highlight = useMemo(() => (selected && !quiz ? [selected] : []), [selected, quiz]);
+export function CameraStage() {
+  const {camera, selected, view, viewRevision, closeUp, labels, lcd, quiz, animation} =
+    useAcademy();
+  const target = quiz ? quiz.correction : selected;
+  const highlight = useMemo(() => (target ? [target] : []), [target]);
   return (
     <CameraViewport
       camera={camera}
       view={view}
+      viewRevision={viewRevision}
       highlight={highlight}
       closeUp={closeUp}
       labels={labels && !quiz}
       lcd={lcd}
       animation={animation}
+      onResetView={() => useAcademy.setState({view: 'overview', closeUp: false})}
       onPick={(id) => useAcademy.getState().select(id)}
       onInput={(id, op) => {
         const current = useAcademy.getState();
@@ -38,6 +42,7 @@ export function CameraStage({closeUp}: {closeUp: boolean}) {
 interface ViewportProps {
   camera: CameraState;
   view: ViewName;
+  viewRevision?: number;
   highlight: string[];
   labels?: boolean;
   lcd?: boolean;
@@ -45,6 +50,7 @@ interface ViewportProps {
   closeUp?: boolean;
   animation?: Animation | null;
   note?: string;
+  onResetView?: () => void;
   onPick?: (id: string) => void;
   onInput?: (id: string, op: Operation) => void;
 }
@@ -52,6 +58,7 @@ interface ViewportProps {
 export function CameraViewport({
   camera,
   view,
+  viewRevision,
   highlight,
   labels = false,
   lcd = false,
@@ -61,11 +68,12 @@ export function CameraViewport({
   note,
   onPick,
   onInput,
+  onResetView,
 }: ViewportProps) {
   const source = compact ? lessonSource : cameraSource;
   const focus = closeUp && highlight.length ? highlight : undefined;
-  const handlers = useRef({onPick, onInput});
-  handlers.current = {onPick, onInput};
+  const handlers = useRef({onPick, onInput, onResetView});
+  handlers.current = {onPick, onInput, onResetView};
   const web = useRef<WebView<object>>(null),
     [epoch, reload] = useState(0),
     [ready, setReady] = useState(false),
@@ -82,6 +90,10 @@ export function CameraViewport({
       if (e.ev === 'fatal') {
         setError(e.message);
         setReady(false);
+        return;
+      }
+      if (e.ev === 'resetView') {
+        handlers.current.onResetView?.();
         return;
       }
       if (!byId[e.control]) return;
@@ -112,11 +124,19 @@ export function CameraViewport({
     return () => sub.remove();
   }, []);
   useEffect(() => {
+    if (!focused || !foreground || ready || error) return;
+    const timeout = setTimeout(() => {
+      bridge.fail();
+      setError('离线相机加载超时，请重试。');
+    }, 25000);
+    return () => clearTimeout(timeout);
+  }, [bridge, epoch, focused, foreground, ready, error]);
+  useEffect(() => {
     if (ready) send({cmd: 'sync', state: screenState(camera)});
   }, [camera, ready, send]);
   useEffect(() => {
     if (ready) send({cmd: 'view', view, focus});
-  }, [view, focus, ready, send]);
+  }, [view, viewRevision, focus, ready, send]);
   useEffect(() => {
     if (ready) send({cmd: 'labels', on: labels});
   }, [labels, ready, send]);

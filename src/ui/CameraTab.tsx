@@ -86,6 +86,8 @@ function QuizBar() {
           <Txt style={{color: color.accent}}>
             {quiz.ended !== null
               ? '找键练习 · ' + quiz.score + ' / 10'
+              : quiz.correction
+              ? '第 ' + quiz.index + ' 题 · 看看正确位置'
               : '第 ' +
                 (quiz.index + 1) +
                 ' / 10 题 · 找到' +
@@ -95,13 +97,18 @@ function QuizBar() {
             {duration} 秒 ·{' '}
             {quiz.ended !== null
               ? quiz.score === 10
-                ? 'L1 满分任务已完成'
+                ? '满分已记录，可用于 L1 任务'
                 : quiz.score >= 8
                 ? '本轮达标'
                 : '达到 8 分即可完成练习'
               : quiz.score + ' 分'}
           </Txt>
         </View>
+        {quiz.correction && quiz.ended === null && (
+          <Button primary onPress={useAcademy.getState().nextQuestion}>
+            下一题
+          </Button>
+        )}
         <Button onPress={() => useAcademy.getState().endQuiz()}>
           {quiz.ended !== null ? '完成' : '结束练习'}
         </Button>
@@ -115,9 +122,19 @@ function QuizBar() {
   );
 }
 export function CameraTab({navigation}: TabProps<'相机'>) {
-  const {camera, view, labels, selected: sel, lcd, quiz, startQuiz} = useAcademy();
+  const {
+    camera,
+    view,
+    labels,
+    selected: sel,
+    lcd,
+    quiz,
+    startQuiz,
+    closeUp,
+    showView,
+    clearSelection: close,
+  } = useAcademy();
   const [dictionary, setDictionary] = useState(false);
-  const [closeUp, setCloseUp] = useState(false);
   const c = sel ? byId[sel] : null,
     screen = screenState(camera);
   const operate = (id: string, op: Operation) => {
@@ -129,10 +146,6 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
       {label}
     </Button>
   );
-  const close = () => {
-    setCloseUp(false);
-    useAcademy.setState({selected: null, lcd: false});
-  };
   const p = c?.positions ? screen.positions[c.id] : null;
   const readouts = [
     ['模式', screen.mode],
@@ -171,7 +184,7 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
         </View>
       </View>
       {quiz && <QuizBar />}
-      <CameraStage closeUp={closeUp && !!c && !lcd && !quiz} />
+      <CameraStage />
       {!lcd && (
         <View>
           <ScrollView
@@ -180,49 +193,63 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
             contentContainerStyle={{gap: 6, paddingHorizontal: 12, paddingVertical: 7}}
           >
             {(Object.keys(views) as ViewName[]).map((v) => (
-              <Button key={v} active={view === v} onPress={() => useAcademy.setState({view: v})}>
+              <Button key={v} active={!closeUp && view === v} onPress={() => showView(v)}>
                 {views[v]}
               </Button>
             ))}
           </ScrollView>
         </View>
       )}
-      <View
-        style={[s.spread, {backgroundColor: color.card, paddingHorizontal: 12, paddingVertical: 7}]}
-      >
-        {readouts.map(([label, value]) => (
-          <View key={label}>
-            <Txt style={s.num}>{value}</Txt>
-            <Txt style={s.eyebrow}>{label}</Txt>
-          </View>
-        ))}
-      </View>
+      {!quiz && (
+        <View>
+          <ScrollView
+            horizontal
+            contentContainerStyle={[
+              s.spread,
+              {flexGrow: 1, backgroundColor: color.card, paddingHorizontal: 12, paddingVertical: 7},
+            ]}
+          >
+            {readouts.map(([label, value]) => (
+              <View key={label}>
+                <Txt style={s.num}>{value}</Txt>
+                <Txt style={s.eyebrow}>{label}</Txt>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      )}
       {lcd && (
         <View style={[s.spread, {padding: 12}]}>
-          <Txt>{displays[camera.display]}</Txt>
-          {chip('切换 DISP', 'wheel', 'up')}
+          <Txt style={{flex: 1}}>
+            {!camera.power
+              ? '请先打开电源'
+              : camera.overlay
+              ? '请先退出回放或菜单再切换显示'
+              : displays[camera.display]}
+          </Txt>
+          <Button
+            disabled={!camera.power || !!camera.overlay}
+            onPress={() => operate('wheel', 'up')}
+          >
+            切换 DISP
+          </Button>
         </View>
       )}
       {!!c && !lcd && !quiz && (
         <ScrollView
+          key={c.id}
           style={{maxHeight: '42%', flexGrow: 0}}
           contentContainerStyle={{padding: 15, gap: 7}}
         >
           <View style={s.spread}>
-            <Txt style={s.h2}>{c.name}</Txt>
+            <Txt style={[s.h2, {flex: 1}]}>{c.name}</Txt>
             <Pressable accessibilityLabel="收起部件详情" onPress={close} hitSlop={10}>
               <X size={20} color={color.sub} />
             </Pressable>
           </View>
           <View style={s.spread}>
             <Txt style={[s.sub, {flex: 1}]}>{c.where}</Txt>
-            <Button
-              active={closeUp}
-              onPress={() => {
-                if (!closeUp) useAcademy.setState({view: c.zone as ViewName});
-                setCloseUp(!closeUp);
-              }}
-            >
+            <Button active={closeUp} onPress={() => showView(c.zone as ViewName, !closeUp)}>
               {closeUp ? '查看整机' : '近看部件'}
             </Button>
           </View>
@@ -312,7 +339,7 @@ export function CameraTab({navigation}: TabProps<'相机'>) {
       )}
       {!sel && !quiz && (
         <Txt style={[s.sub, {padding: 12, textAlign: 'center'}]}>
-          拖动旋转 · 双指缩放 · 点按部件查看功能
+          拖动旋转 · 双指缩放 · 双击复位 · 点部件看功能
         </Txt>
       )}
       {dictionary && <Dictionary close={() => setDictionary(false)} />}

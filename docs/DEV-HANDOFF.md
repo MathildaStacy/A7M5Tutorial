@@ -261,6 +261,7 @@ PRD §7.3 原来列了 10 个工具，这次加了 3 个，`camera-tools.json` �
 | RN → Web | `{id, cmd:"snapshot"}` | 返回 `data:image/jpeg` |
 | RN → Web | `{id, cmd:"pause"}` / `{id, cmd:"resume"}` | 页面失去焦点时停止渲染循环 |
 | Web → RN | `{ev:"ready"}` | RN 收到后立即发一次 `sync` |
+| Web → RN | `{ev:"resetView"}` | 双击模型恢复全景后，同步视角按钮并退出近看 |
 | Web → RN | `{ev:"pick", control}` | 点中部件，打开详情抽屉 |
 | Web → RN | `{ev:"input", control, op}` | 用户在 3D 上操作，`op` 的取值和原型 `act()` 一致 |
 | Web → RN | `{id, ok, result \| error}` | 对某条 RN 请求的回应 |

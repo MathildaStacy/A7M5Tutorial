@@ -69,6 +69,9 @@ export function solve(p: ExposureSettings) {
   time = nearestStop(times, time);
   if (auto) iso = nearestStop(isoStops, iso);
   const bias = p.scene_ev - Math.log2(aperture ** 2 / time) + Math.log2(iso / 100);
+  // Nominal 1/3-stop labels (F2.8, 1/500, …) need not land exactly on the
+  // target. Warn only when the remaining error exceeds half a dial step.
+  if (Math.abs(bias - ev) <= 1 / 6) warning = '';
   return {aperture, shutter: shutters[times.indexOf(time)], iso, bias, ev, auto, warning};
 }
 export const formatEV = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n).toFixed(1);

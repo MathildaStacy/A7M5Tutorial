@@ -33,9 +33,11 @@ export function LessonPractice({
   start: number;
   onAdvance: (count: number) => void;
 }) {
-  const [index, setIndex] = useState(Math.min(start, items.length - 1));
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [index, setIndex] = useState(start);
   const item = items[index];
   const [camera, setCamera] = useState(() => startCamera(item));
+  const [viewRevision, refreshView] = useState(0);
   const [view, setView] = useState(() => initialView(item));
   const [feedback, setFeedback] = useState<{correct: boolean; text: string} | null>(null);
   const [touched, setTouched] = useState(false);
@@ -59,9 +61,11 @@ export function LessonPractice({
   const useModel = item.type === 'find_control' || item.type === 'operate';
   const screen = screenState(camera);
   function reset(next: number) {
+    scroll.current?.scrollTo({y: 0, animated: false});
     setIndex(next);
     setCamera(startCamera(items[next]));
     setView(initialView(items[next]));
+    refreshView((n) => n + 1);
     setFeedback(null);
     setAnswer(null);
     setTouched(false);
@@ -95,7 +99,7 @@ export function LessonPractice({
       });
   }
   return (
-    <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={scroll} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
       <View>
         <Txt style={s.eyebrow}>
           第 {index + 1} / {items.length} 题
@@ -115,6 +119,8 @@ export function LessonPractice({
               compact
               camera={camera}
               view={view}
+              viewRevision={viewRevision}
+              onResetView={() => setView('overview')}
               highlight={selection}
               onPick={pick}
               onInput={operate}
@@ -126,7 +132,14 @@ export function LessonPractice({
             contentContainerStyle={{gap: 6}}
           >
             {(Object.keys(views) as ViewName[]).map((v) => (
-              <Button key={v} active={v === view} onPress={() => setView(v)}>
+              <Button
+                key={v}
+                active={v === view}
+                onPress={() => {
+                  setView(v);
+                  refreshView((n) => n + 1);
+                }}
+              >
                 {views[v]}
               </Button>
             ))}

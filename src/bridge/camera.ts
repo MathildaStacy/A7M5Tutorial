@@ -19,6 +19,7 @@ export type Command =
   | {cmd: 'pause' | 'resume' | 'snapshot'};
 export type CameraEvent =
   | {ev: 'ready'}
+  | {ev: 'resetView'}
   | {ev: 'pick'; control: string}
   | {ev: 'input'; control: string; op: Operation}
   | {ev: 'fatal'; message: string};
@@ -72,7 +73,7 @@ export function createBridge(onEvent: (event: CameraEvent) => void) {
         onEvent(m);
         return;
       }
-      if (ready && (m.ev === 'pick' || m.ev === 'input')) {
+      if (ready && (m.ev === 'pick' || m.ev === 'input' || m.ev === 'resetView')) {
         onEvent(m);
         return;
       }

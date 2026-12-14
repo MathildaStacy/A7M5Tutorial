@@ -1,6 +1,7 @@
 import React from 'react';
 import {View} from 'react-native';
 import {
+  allowsCompensation,
   apertures,
   shutters,
   isoStops,
@@ -73,15 +74,15 @@ export function ExposureDials({
         'ISO',
         ['AUTO' as const, ...isoStops],
         p.iso,
-        (iso) => set({...p, iso}),
+        (iso) => set({...p, iso, ev: allowsCompensation(p.mode, iso) ? p.ev : 0}),
         locked.includes('iso'),
       )}
       {row(
         '曝光补偿',
         Array.from({length: 19}, (_, i) => (i - 9) / 3),
-        p.ev,
+        r.ev,
         (ev) => set({...p, ev}),
-        (p.mode === 'M' && p.iso !== 'AUTO') || locked.includes('ev'),
+        !allowsCompensation(p.mode, p.iso) || locked.includes('ev'),
       )}
     </>
   );
