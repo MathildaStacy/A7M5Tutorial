@@ -6,11 +6,16 @@
 
 <img src="docs/reviews/app-icon.png" alt="快门学院光圈图标" width="80">
 
-**Android 9 及以上 · ARM64**　[下载 v0.2.2 预览安装包](https://github.com/MathildaStacy/A7M5Tutorial/releases/download/v0.2.2-preview.1/ShutterAcademy-0.2.2-preview.1-arm64-v8a.apk) · [发布说明](https://github.com/MathildaStacy/A7M5Tutorial/releases/tag/v0.2.2-preview.1)
+**[v0.3.0 源码预览版](https://github.com/MathildaStacy/A7M5Tutorial/releases/tag/v0.3.0-preview.1)** · [产品与技术评审](docs/reviews/v0.3.0.md) · 本版未附 APK。
 
+**上一版安装包 · Android 9 及以上 · ARM64**　[下载 v0.2.2 预览安装包](https://github.com/MathildaStacy/A7M5Tutorial/releases/download/v0.2.2-preview.1/ShutterAcademy-0.2.2-preview.1-arm64-v8a.apk) · [发布说明](https://github.com/MathildaStacy/A7M5Tutorial/releases/tag/v0.2.2-preview.1)
+
+- **从上次进度继续**　学习首页显示下一段和练习题号。查看任务不覆盖断点。演示、讲义和练习可以离线使用，实拍验收需要联网并配置模型服务。找键答错后可近看正确部件。
+- **曝光实验室**　切换四种光线场景，观察光圈、快门与 ISO 对背景、运动拖影和噪点的影响。切换模式时沿用当前读数，支持一键重置。画面是教学示意。
+- **模型设置与草稿**　「测试连接」不会改动已保存的服务和密钥，测试通过后点「保存设置」生效。切换对话保留本次运行期间的草稿，关联部件只跟随当前问题。
 - **教练对话**　回复支持中文 Markdown 加粗、标题、嵌套列表、表格和代码。断网或手动停止后，点原问题下的「重新发送」即可用当前模型再问一次，输入框中的草稿会保留。点教练页顶部的模型名称可选择或手动填写模型 ID。「对话记录」可打开本机保存的旧对话，重启后也能继续提问或重发。
 - **课程**　L0–L5 包含 44 步 3D 演示和 54 道练习。可点选机身部件、操作拨盘、回答选择题和调整曝光。演示、讲义、练习和任务的进度保存在本机，完成四段即可解锁下一课。
-- **照片复盘**　在「AI 教练」选择 1–4 张 JPEG 或 HEIF，或从课程提交指定数量的照片。App 在本机缩图、计算直方图、读取标准拍摄参数，只在点击发送后向所配置的服务提交。复盘中的部件可打开 3D 近景。L1 通过十题找键满分完成任务，其余五课按实拍标准验收。
+- **照片复盘**　在「AI 教练」选择 1–4 张 JPEG 或 HEIF，或从课程提交指定数量的照片。L0 按验收标准只收 JPEG。可调整顺序，损坏或重复照片会跳过。App 在本机缩图、计算直方图、读取标准拍摄参数，只在点击发送后向所配置的服务提交。复盘中的部件可打开 3D 近景。L1 通过十题找键满分完成任务，其余五课按实拍标准验收。
 - **3D 相机**　离线模型有 36 个可点选部件。v3 增加可开合的存储卡仓、上下插槽和导轨，仓盖外侧按实拍补上皮纹、拨片和 OPEN 方向标记。可在开箱演示或相机页近看。握柄纹理、镜片镀膜与机械行程仍待实机核对。[v3 卡仓评审](docs/reviews/model-v3/README.md) · [五视角材质对照（下载源码后打开）](docs/reviews/model-v2/index.html)
 
 ## 运行 Android
@@ -31,7 +36,7 @@ adb install -r app/build/outputs/apk/preview/app-preview.apk
 
 Preview 使用开发签名，并内置 JS、字体、模型和环境光，可直接在 Android 9 及以上的 ARM64 设备上启动。日常开发可在两个终端分别运行 `npm start` 和 `npm run android`。修改模型源文件后先运行 `node scripts/export-model.mjs`。Gradle 会在构建时重新打包 3D 页面及资源。
 
-在电脑执行 `npm run mock:ai`，然后在模拟器的「我的」中填写 `http://10.0.2.2:8787`，模型名称填写 `shutter-mock`，即可分别测试 Messages 和 Responses。连接测试使用内置色块。选图提交后，本地模拟服务会返回标明「本地模拟」的复盘。在任务的拍摄意图里填写「演示未通过」可检查重拍流程。
+在电脑执行 `npm run mock:ai`，然后在模拟器的「我的」中填写 `http://10.0.2.2:8787`，模型名称填写 `shutter-mock`，即可分别测试 Messages 和 Responses。连接测试使用内置色块，点「保存设置」启用该服务。选图提交后，本地模拟服务会返回标明「本地模拟」的复盘。在任务的拍摄意图里填写「演示未通过」可检查重拍流程。
 
 ## 文档
 
