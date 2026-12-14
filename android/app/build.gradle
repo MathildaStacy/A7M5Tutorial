@@ -6,6 +6,9 @@ react {
     autolinkLibrariesWithApp()
 }
 
+// A locally generated preview certificate cannot update an existing install signed elsewhere.
+def parallelPreview = providers.gradleProperty("parallelPreview").orNull == "true"
+
 android {
     namespace "com.shutteracademy"
     compileSdk rootProject.ext.compileSdkVersion
@@ -15,16 +18,18 @@ android {
         applicationId "com.shutteracademy"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "0.3.0"
+        versionCode 6
+        versionName "0.4.0"
     }
     buildTypes {
         preview {
             initWith release
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
+            if (parallelPreview) applicationIdSuffix ".preview"
         }
     }
+    if (parallelPreview) sourceSets.preview.res.srcDir("src/parallel/res")
 }
 dependencies {
     implementation("com.facebook.react:react-android")
