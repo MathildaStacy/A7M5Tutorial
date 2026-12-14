@@ -116,3 +116,92 @@ test('开箱任务按原图的格式验收，HEIF 即使生成了 JPEG 缩图也
   await expect(evaluate(transport, [{...photo, format: 'image/heif'}])).rejects.toThrow('JPEG');
   expect(transport).not.toHaveBeenCalled();
 });
+
+const {message} = require('../scripts/mock-ai.cjs');
+const mockReview = async (exifs: PreparedPhoto['exif'][], level?: number) => {
+  const requests: string[] = [];
+  const transport: FetchLike = async (_url, init) => {
+    requests.push(init.body);
+    return {status: 200, text: async () => JSON.stringify(message(JSON.parse(init.body), true))};
+  };
+  const lesson = level === undefined ? undefined : lessons[level];
+  const report = await evaluatePhotos(
+    exifs.map((exif, i) => ({...photo, exif, jpeg: ['QUJD', 'REVG', 'R0hJ', 'SktM'][i]})),
+    lesson?.sections[3],
+    '',
+    service,
+    '',
+    new AbortController().signal,
+    () => {},
+    () => {},
+    transport,
+    {lessonId: lesson?.id, learningSummary: '上次练习过构图'},
+  );
+  return {report, requests};
+};
+
+test('模型判过但光圈明显不符时保留 AI 点评，课程不通过且不增加模型请求', async () => {
+  const exifs = [{aperture: 2.8}, {aperture: 5.6}];
+  const {report, requests} = await mockReview(exifs, 3);
+  expect(report.review.fixes).toHaveLength(1);
+  expect(report.review.goods).toHaveLength(1);
+  expect(report.grade?.passed).toBe(false);
+  expect(report.grade?.unmet).toEqual([lessons[3].sections[3].ai_rubric![0]]);
+  expect(report.grade?.summary).toContain('F5.6');
+  expect(report.grade?.summary).not.toContain('通过');
+  expect(requests).toHaveLength(3);
+  expect(requests[0]).toContain('上次练习过构图');
+  expect(requests[0]).toContain('本机核对提示');
+  const free = await mockReview(exifs);
+  expect(free.report.grade).toBeNull();
+  expect(free.requests[0]).not.toContain('本机核对提示');
+});
+
+test('只汇总有效档位与镜头焦段，保留重复观测，未知 EXIF 不写入报告', async () => {
+  const {report} = await mockReview([
+    {mode: ' m ', focal_length: 24, serial: 'abc', gps: 'unknown'},
+    {mode: 'M', focal_length: 39.6},
+    {mode: 'P', focal_length: 70},
+    {mode: 'AUTO', focal_length: 70.1},
+  ]);
+  expect(report.capture).toEqual({modes: ['M', 'M', 'P'], focalLengths: [24, 40, 70]});
+  const empty = await mockReview([{mode: '?', focal_length: NaN}, {focal_length: 23.9}, {}]);
+  expect(empty.report).not.toHaveProperty('capture');
+});
+
+test.each([true, false])(
+  '同一复盘有矛盾验收结论时不写入通过记录，首个结论通过为 %s',
+  async (firstPass) => {
+    const grade = (passed: boolean) => ({
+      name: 'grade_task',
+      input: {passed, summary: passed ? '通过' : '重拍', unmet: passed ? [] : [task.ai_rubric![1]]},
+    });
+    const calls = [
+      {
+        name: 'submit_review',
+        input: {
+          title: '杯子',
+          fixes: [],
+          goods: [],
+          tags: [],
+          scores: ['exposure', 'focus', 'light'].map((dimension) => ({dimension, score: 4})),
+        },
+      },
+      grade(firstPass),
+      grade(!firstPass),
+      grade(true),
+    ];
+    let round = 0;
+    const transport: FetchLike = async () => {
+      const content =
+        round++ === 0 ? calls.map((call, i) => ({type: 'tool_use', id: 't' + i, ...call})) : [];
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({content, stop_reason: content.length ? 'tool_use' : 'end_turn'}),
+      };
+    };
+    await expect(evaluate(transport)).rejects.toThrow('未返回完整');
+    expect(round).toBe(2);
+  },
+);

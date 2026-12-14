@@ -652,7 +652,7 @@
     },
     {
       "name": "get_camera_config",
-      "description": "读取用户自己的按键自定义配置（C1–C4、AEL、AF-ON、镜头对焦保持键等）。给操作建议前先调用一次，按用户的实际配置说键名。",
+      "description": "查询本机型按键的出厂功能（C1–C4、AEL、AF-ON、镜头对焦保持键等）。无法读取用户真机或自定义键位。区分拍照、录像和回放。实际键位不符时，询问用户或用 lookup_manual 查菜单入口。",
       "input_schema": {
         "type": "object",
         "properties": {},

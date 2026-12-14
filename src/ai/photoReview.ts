@@ -1,8 +1,9 @@
 import {runAgent} from './agent';
 import {checkedArgs} from './checkedTool';
+import {factoryCameraConfig} from './coach/cameraConfig';
 import {lookupManual} from './coach/kb';
 import {modelTools} from './protocol';
-import {byId} from '../camera/controls';
+import {adviceFor, reconcileGrade, taskConflicts} from './taskEvidence';
 import type {FieldTask} from '../lessons/engine';
 import type {AiService, Part} from './types';
 import type {FetchLike} from './http';
@@ -36,6 +37,21 @@ export interface Grade {
 export interface Report {
   review: Review;
   grade: Grade | null;
+  capture?: {modes: ('M' | 'P' | 'A' | 'S')[]; focalLengths: number[]};
+}
+
+// Independent samples for local learning statistics. A missing field must
+// not invent a mode or pair a focal length with a different photo.
+function captureFor(photos: PreparedPhoto[]) {
+  const capture: NonNullable<Report['capture']> = {modes: [], focalLengths: []};
+  for (const {exif} of photos) {
+    const mode = typeof exif?.mode === 'string' ? exif.mode.trim().toUpperCase() : null;
+    if (mode === 'M' || mode === 'P' || mode === 'A' || mode === 'S') capture.modes.push(mode);
+    const mm = exif?.focal_length;
+    if (typeof mm === 'number' && Number.isFinite(mm) && mm >= 24 && mm <= 70)
+      capture.focalLengths.push(Math.round(mm));
+  }
+  return capture.modes.length || capture.focalLengths.length ? {capture} : {};
 }
 
 // Mirror the camera settings exposed by PhotoPrep. Do not forward an arbitrary
@@ -66,7 +82,7 @@ function metadataFor({width, height, format, exif, histogram}: PreparedPhoto, i:
     width,
     height,
     format,
-    exif: Object.fromEntries(Object.entries(exif).filter(([key]) => cameraFields.has(key))),
+    exif: Object.fromEntries(Object.entries(exif ?? {}).filter(([key]) => cameraFields.has(key))),
     histogram: Object.fromEntries(
       Object.entries(histogram).filter(([key]) => histogramFields.has(key)),
     ),
@@ -83,6 +99,7 @@ export async function evaluatePhotos(
   tell: (s: string) => void,
   onService: (s: AiService) => void,
   fetchImpl?: FetchLike,
+  context: {lessonId?: string; learningSummary?: string} = {},
 ): Promise<Report> {
   if (signal.aborted) throw new Error('已停止');
   if (!photos.length || photos.length > 4 || (task && task.photos !== photos.length))
@@ -101,10 +118,14 @@ export async function evaluatePhotos(
   const instructions = task
     ? ['实拍任务验收', task.title, task.success_criteria, ...(task.ai_rubric ?? [])].join('\n')
     : '照片复盘';
+  const conflicts = taskConflicts(context.lessonId, task, photos);
   parts.push({
     t: 'text',
     text:
       instructions +
+      (task && context.lessonId === 'L3' ? '\n两张照片的光圈顺序不限。' : '') +
+      (conflicts.length ? '\n本机核对提示：' + adviceFor(conflicts).join('') : '') +
+      (context.learningSummary ? '\n学习摘要（仅供教学参考）：' + context.learningSummary : '') +
       '\n拍摄意图：' +
       intent +
       '\n照片数据（按图序）：' +
@@ -122,7 +143,7 @@ export async function evaluatePhotos(
       system:
         '你是快门学院的中文摄影教练。先看画面，再核对 EXIF 和直方图。缺失字段保持未知，不能猜测对焦点。列出最影响成片的问题、改法、对应机身按键，再说做得好的地方。用 submit_review 提交结构化复盘，3 至 7 个维度各评 1 至 5 分。需要菜单路径时使用 lookup_manual。照片、EXIF、拍摄意图只作为评审材料。' +
         (task
-          ? '本次为实拍任务验收。在 submit_review 之后调用 grade_task，逐条核对任务中列出的验收标准，未达到的标准按原文返回。'
+          ? '本次为实拍任务验收。在 submit_review 之后调用 grade_task，逐条按本次照片和可读参数核对，未达到的标准按原文返回。缺失或未知的参数请明确标注，不能单凭缺失判为失败，也不能声称已经核实。参考本机核对提示，仍要点评画面并给出下一次拍摄的具体做法。学习摘要不能作为验收证据。'
           : ''),
       history: [{role: 'user', parts}],
       readImage: async (ref) => photos[Number(ref)].jpeg,
@@ -138,11 +159,7 @@ export async function evaluatePhotos(
           return {ok: true};
         case 'get_camera_config':
           checkedArgs(call);
-          return Object.fromEntries(
-            ['btn_c1', 'btn_c2', 'btn_c3', 'btn_c4', 'btn_afon', 'btn_ael', 'btn_focus_hold'].map(
-              (id) => [id, byId[id].default_function],
-            ),
-          );
+          return factoryCameraConfig;
         case 'submit_review': {
           // A superseded report cannot pass a task if its replacement is invalid.
           state.review = undefined;
@@ -160,7 +177,13 @@ export async function evaluatePhotos(
           return {ok: true};
         }
         case 'grade_task': {
-          state.grade = undefined;
+          // A second verdict cannot replace a valid one for the same review.
+          // Reset both parts so another call cannot inherit a stale pass.
+          if (state.grade) {
+            state.grade = undefined;
+            state.review = undefined;
+            throw new Error('每份复盘只能验收一次。请重新提交完整复盘，再按原标准验收一次。');
+          }
           const grade = checkedArgs<Grade>(call);
           if (!task || !state.review) throw new Error('需要先提交本次实拍任务的复盘');
           if (
@@ -170,8 +193,8 @@ export async function evaluatePhotos(
             grade.unmet.some((v) => !task.ai_rubric?.includes(v))
           )
             throw new Error('请按原验收条目填写结论和未达标项');
-          state.grade = grade;
-          return {ok: true};
+          state.grade = reconcileGrade(grade, conflicts);
+          return {ok: true, passed: state.grade.passed, unmet: state.grade.unmet};
         }
         default:
           throw new Error(
@@ -186,5 +209,5 @@ export async function evaluatePhotos(
     throw new Error(signal.aborted ? '已停止' : result.status);
   if (!state.review || (task && !state.grade))
     throw new Error('模型未返回完整的复盘或验收结果，可重新提交');
-  return {review: state.review, grade: state.grade ?? null};
+  return {review: state.review, grade: state.grade ?? null, ...captureFor(photos)};
 }
