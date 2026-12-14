@@ -4,28 +4,51 @@ import {Pressable, ScrollView, View} from 'react-native';
 import {ArrowUpRight, Camera, ChevronRight} from 'lucide-react-native';
 import {useAcademy} from '../camera/store';
 import {controls} from '../camera/controls';
-import {readLessonProgress, recordLessonSection, writeSetting} from '../data/db';
+import {readLessonProgress, recordLessonSection} from '../data/db';
 import {sectionIds, type SectionId} from '../lessons/engine';
+import {lessonPath, startIndex, type LessonEntry} from '../lessons/progress';
 import {LessonScreen} from './LessonScreen';
 import {lessons} from '../lessons/catalog';
 import {Button, Card, Txt, color, styles as s} from './theme';
 import type {TabProps} from './routes';
+
+function nextAction({lesson, progress, next}: LessonEntry) {
+  if (next === 'demo') {
+    const steps = lesson.sections[0].steps.filter((step) => step.tool === 'say_to_user').length;
+    const index = startIndex(progress, next, steps);
+    return index ? '继续演示 · 第 ' + (index + 1) + ' 步' : '开始 3D 演示';
+  }
+  if (next === 'practice') {
+    const count = lesson.sections[2].items.length;
+    const index = startIndex(progress, next, count);
+    return index
+      ? '继续练习 · 第 ' + (index + 1) + ' / ' + count + ' 题'
+      : '开始练习 · 共 ' + count + ' 题';
+  }
+  return next === 'read' ? '阅读讲义' : '查看任务';
+}
+
 export function LearnTab({navigation}: TabProps<'学习'>) {
-  const {known, best, lesson} = useAcademy();
+  const known = useAcademy((state) => state.known);
+  const best = useAcademy((state) => state.best);
+  const lesson = useAcademy((state) => state.lesson);
   const [progress, setProgress] = useState(readLessonProgress);
+  const [initialSection, setInitialSection] = useState<SectionId>();
   const refresh = useCallback(() => setProgress(readLessonProgress()), []);
   useFocusEffect(refresh);
-  const completed = (id: string) => sectionIds.filter((k) => progress[id]?.[k]?.complete).length;
-  const first = lessons.findIndex((l) => completed(l.id) !== 4);
-  const active = first < 0 ? undefined : lessons[first];
-  const index = lessons.findIndex((l) => l.id === lesson);
-  const entry = lessons[index];
-  const unlocked = first < 0 || index <= first;
-  const close = () => useAcademy.setState({lesson: null});
+  const path = lessonPath(lessons, progress);
+  const active = path.find((item) => item.next);
+  const index = path.findIndex((item) => item.lesson.id === lesson);
+  const entry = path[index];
+  const close = () => {
+    setInitialSection(undefined);
+    useAcademy.setState({lesson: null});
+  };
   const gotoCamera = (id?: string) => {
     close();
     useAcademy.getState().endQuiz();
     if (id) useAcademy.getState().select(id, true);
+    else useAcademy.getState().clearSelection();
     navigation.navigate('相机');
   };
   const quiz = () => {
@@ -34,7 +57,7 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
     navigation.navigate('相机');
   };
   const open = (id: string, section?: SectionId) => {
-    if (section) writeSetting('lesson-section-' + id, section);
+    setInitialSection(section);
     useAcademy.setState({lesson: id});
   };
   return (
@@ -43,6 +66,40 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
         <Txt style={s.eyebrow}>α7 V　/　FE 24–70 GM II</Txt>
         <Txt style={s.title}>学习</Txt>
       </View>
+      {active ? (
+        <Card>
+          <View style={s.spread}>
+            <Txt style={{color: color.accent}}>今日任务</Txt>
+            <Txt style={s.sub}>
+              {active.completed} / {sectionIds.length} 段已完成
+            </Txt>
+          </View>
+          <Txt style={s.h2}>{active.lesson.id + ' · ' + active.lesson.title}</Txt>
+          <Txt style={s.sub}>
+            {active.progress.task?.complete
+              ? '任务已完成，继续学完本课其余内容。'
+              : '本课任务 · ' + active.lesson.sections[3].title}
+          </Txt>
+          {active.lesson.id === 'L0' && !active.progress.task?.complete && (
+            <Txt style={s.sub}>
+              演示、讲义和练习可离线完成。实拍验收需要联网并在「我的」配置 AI 服务。
+            </Txt>
+          )}
+          <View style={s.wrap}>
+            <Button primary onPress={() => open(active.lesson.id, active.next)}>
+              {nextAction(active)}
+            </Button>
+            {active.next !== 'task' && !active.progress.task?.complete && (
+              <Button onPress={() => open(active.lesson.id, 'task')}>查看任务</Button>
+            )}
+          </View>
+        </Card>
+      ) : (
+        <Card>
+          <Txt style={[s.h2, {color: color.good}]}>已完成全部 {path.length} 课</Txt>
+          <Txt style={s.sub}>从下方学习路径回看演示、重做练习或查看实拍复盘。</Txt>
+        </Card>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="进入 3D 相机"
@@ -72,19 +129,6 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
           </Txt>
         </Card>
       </Pressable>
-      <Txt style={s.h2}>今日任务</Txt>
-      {active && (
-        <Card>
-          <Txt style={s.h2}>{active.id + ' · ' + active.title}</Txt>
-          <Txt style={s.sub}>{active.sections[3].title}</Txt>
-          <View style={s.wrap}>
-            <Button primary onPress={() => open(active.id)}>
-              继续学习
-            </Button>
-            <Button onPress={() => open(active.id, 'task')}>查看任务</Button>
-          </View>
-        </Card>
-      )}
       <Card>
         <View style={s.spread}>
           <View style={{flex: 1}}>
@@ -96,26 +140,31 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
           <Button onPress={quiz}>找键练习</Button>
         </View>
       </Card>
-      <Txt style={s.h2}>学习路径</Txt>
+      <View style={s.spread}>
+        <Txt style={s.h2}>学习路径</Txt>
+        <Txt style={s.sub}>
+          {path.filter((item) => !item.next).length} / {path.length} 课已完成
+        </Txt>
+      </View>
       <Card>
-        {lessons.map((l, i) => (
+        {path.map(({lesson: l, completed, unlocked, next}) => (
           <Pressable
             key={l.id}
             accessibilityRole="button"
             onPress={() => open(l.id)}
             style={[s.spread, {paddingVertical: 9}]}
           >
-            <View style={s.row}>
+            <View style={[s.row, {flex: 1}]}>
               <Txt style={[s.num, {color: color.accent}]}>{l.id}</Txt>
-              <Txt>{l.title}</Txt>
+              <Txt style={{flexShrink: 1}}>{l.title}</Txt>
             </View>
             <View style={s.row}>
               <Txt style={s.sub}>
-                {completed(l.id) === 4
-                  ? '已完成'
-                  : first >= 0 && i > first
+                {!unlocked
                   ? '预习'
-                  : completed(l.id) + ' / 4 段'}
+                  : !next
+                  ? '已完成'
+                  : completed + ' / ' + sectionIds.length + ' 段'}
               </Txt>
               <ChevronRight size={16} color={color.muted} />
             </View>
@@ -124,10 +173,9 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
       </Card>
       {entry && (
         <LessonScreen
-          key={entry.id}
-          lesson={entry}
-          progress={progress[entry.id] ?? {}}
-          unlocked={unlocked}
+          key={entry.lesson.id}
+          entry={entry}
+          initialSection={initialSection}
           previous={lessons[index - 1]?.id}
           close={close}
           locate={gotoCamera}
@@ -138,8 +186,8 @@ export function LearnTab({navigation}: TabProps<'学习'>) {
           }}
           refresh={refresh}
           mark={(section, cursor, complete) => {
-            if (unlocked) {
-              recordLessonSection(entry.id, section, cursor, complete);
+            if (entry.unlocked) {
+              recordLessonSection(entry.lesson.id, section, cursor, complete);
               refresh();
             }
           }}

@@ -223,12 +223,13 @@
       "kind": "task",
       "title": "拍一张桌上的杯子",
       "photos": 1,
+      "photo_format": "image/jpeg",
       "complete_by": "ai",
       "steps": [
         "模式转盘转到 AUTO（智能自动）",
         "对着杯子半按快门，看屏幕左下的对焦指示，确认合焦",
         "把快门按到底，拍一张",
-        "用 Sony Creators' App 把照片传到手机相册，回到这一课点「上传照片」"
+        "用 Sony Creators' App 把照片传到手机相册，回到这一课点「选择照片」，选好 JPEG 后点「发送并验收」"
       ],
       "success_criteria": "照片是 JPEG，杯子在画面里，并且对得清楚",
       "ai_rubric": [

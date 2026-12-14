@@ -64,6 +64,7 @@ export type FieldTask = {
   success_criteria: string;
   complete_by: 'ai' | 'practice_mode' | 'self';
   photos: number;
+  photo_format?: 'image/jpeg';
   ai_rubric?: string[];
 };
 export type Lesson = {

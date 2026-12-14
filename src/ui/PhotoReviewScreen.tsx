@@ -1,8 +1,18 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Modal, NativeModules, ScrollView, TextInput, View} from 'react-native';
+import React, {useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
+import {
+  Alert,
+  Image,
+  Keyboard,
+  Modal,
+  NativeModules,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {pick, isErrorWithCode, errorCodes} from '@react-native-documents/picker';
-import {evaluatePhotos, type PreparedPhoto, type Report} from '../ai/photoReview';
+import {evaluatePhotos, type Report} from '../ai/photoReview';
+import {addPhotos, type SelectedPhoto} from '../photo/selection';
 import {
   loadService,
   localService,
@@ -99,122 +109,221 @@ export function ReviewCard({report}: {report: Report}) {
   );
 }
 
+export type PhotoExitGuard = (leave: () => void) => void;
+
 export function PhotoForm({
   task,
   lessonId,
   settings,
   onSaved,
+  exitRef,
 }: {
   task?: FieldTask;
   lessonId?: string;
   settings: (protocol?: Protocol) => void;
   onSaved: () => void;
+  exitRef?: React.Ref<PhotoExitGuard>;
 }) {
   const limit = task?.photos ?? 4;
-  const [photos, setPhotos] = useState<(PreparedPhoto & {uri: string})[]>([]);
-  const [intent, setIntent] = useState(''),
-    [busy, setBusy] = useState(''),
-    [message, setMessage] = useState('');
-  const [error, setError] = useState(''),
-    [report, setReport] = useState<Report | null>(() =>
-      lessonId ? readReports(lessonId)[0]?.report ?? null : null,
-    );
+  const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
+  const [intent, setIntent] = useState('');
+  const [busy, setBusy] = useState<'' | '选图' | '提交'>('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [report, setReport] = useState<Report | null>(() =>
+    lessonId ? readReports(lessonId)[0]?.report ?? null : null,
+  );
+  const [unsaved, setUnsaved] = useState<Report | null>(null);
   const [service, setService] = useState(() => loadService(readProtocol()));
+  const [keyNotice, setKeyNotice] = useState('');
   const [pickingModel, setPickingModel] = useState(false);
-  const lock = useRef(false),
-    alive = useRef(true),
-    controller = useRef<AbortController | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    alive.current = true;
+    setKeyNotice('');
+    if (localService(service)) return;
+    let current = true;
+    // This is a local check only. Never retain the key or contact the model on open.
+    readKey(service.id).then(
+      (key) => {
+        if (current && !key)
+          setKeyNotice('当前服务缺少 API Key。建议先配置再选图，也可以仅在本机选图。');
+      },
+      () => {
+        if (current) setKeyNotice('暂时无法读取 API Key。可以在本机选图，发送时会重试。');
+      },
+    );
     return () => {
-      alive.current = false;
-      controller.current?.abort();
+      current = false;
     };
-  }, []);
-  async function choose() {
-    if (lock.current) return;
-    lock.current = true;
-    setError('');
-    setBusy('选图');
-    try {
-      const selected = await pick({
-        type: ['image/jpeg', 'image/heic', 'image/heif'],
-        allowMultiSelection: limit - photos.length > 1,
-      });
-      if (!alive.current) return;
-      const unique = selected.filter(
-        (p, i, all) =>
-          !photos.some((v) => v.uri === p.uri) && all.findIndex((v) => v.uri === p.uri) === i,
-      );
-      if (unique.length + photos.length > limit)
-        throw new Error('本次最多选择 ' + limit + ' 张照片');
-      const prepared = [...photos];
-      for (const file of unique) {
-        const data: PreparedPhoto = await NativeModules.PhotoPrep.prepare(file.uri);
-        if (!alive.current) return;
-        if (!prepared.some((v) => v.jpeg === data.jpeg)) prepared.push({...data, uri: file.uri});
-      }
-      setPhotos(prepared);
-      setMessage('');
-    } catch (e) {
-      if (alive.current && !(isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED))
-        setError(e instanceof Error ? e.message : '照片读取失败');
-    } finally {
-      lock.current = false;
-      if (alive.current) setBusy('');
+  }, [service]);
+
+  function requestExit(leave: () => void, action = '离开') {
+    if (!unsaved && !busy && !photos.length && !intent.trim()) {
+      leave();
+      return;
     }
+    const warning = unsaved
+      ? '复盘结果尚未保存，离开后会丢失。可留在此页重试保存。'
+      : (busy === '提交' ? '离开会停止复盘，已发送的内容无法撤回。' : '') +
+        '离开后不会保留选图和拍摄意图。相册中的原图不受影响。';
+    Alert.alert('离开照片复盘？', warning, [
+      {text: '取消', style: 'cancel'},
+      {
+        text: action,
+        style: 'destructive',
+        onPress: () => {
+          controller.current?.abort();
+          leave();
+        },
+      },
+    ]);
   }
-  async function submit() {
-    if (lock.current) return;
-    lock.current = true;
+  useImperativeHandle(exitRef, () => requestExit);
+
+  function openSettings(protocol: Protocol) {
+    requestExit(() => {
+      setPickingModel(false);
+      settings(protocol);
+    }, '离开并去设置');
+  }
+
+  async function run(kind: '选图' | '提交', work: (signal: AbortSignal) => Promise<void>) {
+    if (controller.current) return;
     const ctl = new AbortController();
     controller.current = ctl;
-    setBusy('提交');
+    Keyboard.dismiss();
+    setBusy(kind);
     setError('');
-    setMessage('正在读取照片和拍摄参数…');
+    setMessage(kind === '提交' ? '正在准备复盘…' : '');
     try {
+      await work(ctl.signal);
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      setMessage('');
+      if (kind === '选图' && isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) return;
+      setError(e instanceof Error ? e.message : kind + '失败，请重试');
+    } finally {
+      // A stopped request can settle after a retry has already started.
+      if (!ctl.signal.aborted) {
+        controller.current = null;
+        setBusy('');
+      }
+    }
+  }
+
+  function stop() {
+    controller.current?.abort();
+    controller.current = null;
+    setBusy('');
+    setMessage('已停止，照片和拍摄意图已保留，可重新提交。');
+  }
+
+  function choose() {
+    return run('选图', async (signal) => {
+      const selected = await pick({
+        type: task?.photo_format ? [task.photo_format] : ['image/jpeg', 'image/heic', 'image/heif'],
+        allowMultiSelection: limit - photos.length > 1,
+      });
+      if (signal.aborted) return;
+      setMessage('正在本机处理照片…');
+      const result = await addPhotos(
+        photos,
+        selected,
+        limit,
+        (uri) => NativeModules.PhotoPrep.prepare(uri),
+        signal,
+      );
+      if (signal.aborted) return;
+      setPhotos(result.photos);
+      setMessage(result.notice);
+    });
+  }
+
+  function persist(value: Report) {
+    try {
+      saveReport(value, lessonId);
+    } catch {
+      setUnsaved(value);
+      return;
+    }
+    setUnsaved(null);
+    setReport(value);
+    setPhotos([]);
+    setIntent('');
+    try {
+      onSaved();
+    } catch {
+      setError('已保存。请重新打开页面查看最新记录。');
+    }
+  }
+
+  function submit() {
+    return run('提交', async (signal) => {
       const key = await readKey(service.id);
+      if (signal.aborted) return;
       if (!key && !localService(service))
         throw new Error('请先在「我的」保存模型服务和 API Key，再回到这里提交');
+      setKeyNotice('');
+      setMessage('正在复盘，请稍候…');
       const value = await evaluatePhotos(
         photos,
         task,
         intent,
         service,
         key,
-        ctl.signal,
+        signal,
         (v) => {
-          if (alive.current && !ctl.signal.aborted) setMessage(v);
+          if (!signal.aborted) setMessage(v);
         },
-        rememberCompatibility,
+        (next) => {
+          if (!signal.aborted) rememberCompatibility(next);
+        },
       );
-      if (!alive.current || ctl.signal.aborted) return;
-      saveReport(value, lessonId);
-      setReport(value);
+      if (signal.aborted) return;
       setMessage('');
-      setPhotos([]);
-      onSaved();
-    } catch (e) {
-      if (alive.current) {
-        setMessage('');
-        setError(
-          ctl.signal.aborted ? '已停止，可重新提交' : e instanceof Error ? e.message : '复盘失败',
-        );
-      }
-    } finally {
-      lock.current = false;
-      controller.current = null;
-      if (alive.current) setBusy('');
-    }
+      persist(value);
+    });
   }
+
+  if (unsaved)
+    return (
+      <>
+        <Card>
+          <Txt accessibilityLiveRegion="polite" style={{color: color.accent}}>
+            复盘已返回，但本机保存失败。离开页面会丢失这份结果。
+          </Txt>
+          <Button primary onPress={() => persist(unsaved)}>
+            重试保存，无需重新发送
+          </Button>
+          <Button onPress={() => setUnsaved(null)}>放弃结果，返回选图</Button>
+        </Card>
+        <ReviewCard report={unsaved} />
+      </>
+    );
+  const settingsButton = (
+    <Button disabled={!!busy} onPress={() => openSettings(service.protocol)}>
+      模型与 API 设置
+    </Button>
+  );
   return (
     <>
       <Card>
         <Txt style={s.h2}>{task ? '提交实拍' : '新建照片复盘'}</Txt>
         <Txt style={s.sub}>
           {task ? '按任务顺序选择 ' + limit + ' 张照片。' : '选择 1–4 张照片。'}
-          发送前会缩小图片并移除位置和序列号。
+          {task?.photo_format ? '本课只验收 JPEG。' : '支持 JPEG 和 HEIF。'}
+          选图仅在本机处理。点发送后会提交缩图、拍摄参数、直方图和拍摄意图，不含原图、GPS
+          和设备序列号。
         </Txt>
+        {!!keyNotice && (
+          <>
+            <Txt accessibilityLiveRegion="polite" style={{color: color.accent}}>
+              {keyNotice}
+            </Txt>
+            {settingsButton}
+          </>
+        )}
         {!!photos.length && (
           <View style={s.wrap}>
             {photos.map((photo, i) => (
@@ -226,10 +335,28 @@ export function PhotoForm({
                 />
                 <Button
                   disabled={!!busy}
-                  onPress={() => setPhotos((v) => v.filter((p) => p.uri !== photo.uri))}
+                  label={'移除照片 ' + (i + 1)}
+                  onPress={() => {
+                    setPhotos(photos.filter((p) => p.uri !== photo.uri));
+                    setMessage('');
+                    setError('');
+                  }}
                 >
                   {'移除 ' + (i + 1)}
                 </Button>
+                {i > 0 && (
+                  <Button
+                    disabled={!!busy}
+                    label={'将照片 ' + (i + 1) + ' 前移一位'}
+                    onPress={() => {
+                      const next = [...photos];
+                      [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                      setPhotos(next);
+                    }}
+                  >
+                    前移一位
+                  </Button>
+                )}
               </View>
             ))}
           </View>
@@ -241,6 +368,8 @@ export function PhotoForm({
         )}
         <TextInput
           style={s.input}
+          editable={!busy}
+          accessibilityLabel="拍摄意图（选填）"
           value={intent}
           onChangeText={setIntent}
           placeholder="拍摄意图（选填）"
@@ -251,7 +380,7 @@ export function PhotoForm({
           {'模型 · ' + service.model}
         </Button>
         {busy === '提交' ? (
-          <Button onPress={() => controller.current?.abort()}>停止复盘</Button>
+          <Button onPress={stop}>停止复盘</Button>
         ) : (
           <Button
             primary
@@ -271,9 +400,7 @@ export function PhotoForm({
             {error}
           </Txt>
         )}
-        <Button disabled={!!busy} onPress={() => settings(service.protocol)}>
-          模型与 API 设置
-        </Button>
+        {!keyNotice && settingsButton}
       </Card>
       {pickingModel && (
         <ModelPicker
@@ -281,18 +408,28 @@ export function PhotoForm({
           close={() => setPickingModel(false)}
           choose={(next) => {
             setService(next);
+            setError('');
             setPickingModel(false);
           }}
-          settings={(protocol) => {
-            setPickingModel(false);
-            settings(protocol);
-          }}
+          settings={openSettings}
         />
       )}
-      {report && <ReviewCard key={report.review.title} report={report} />}
+      {report && !photos.length && (
+        <>
+          <Txt style={s.h2}>最近一次复盘</Txt>
+          <ReviewCard report={report} />
+        </>
+      )}
     </>
   );
 }
+function localDay(timestamp: string) {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return '日期未知';
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
 export function PhotoReviewScreen({
   close,
   settings,
@@ -302,33 +439,49 @@ export function PhotoReviewScreen({
 }) {
   const [history, setHistory] = useState<SavedReport[]>(readReports);
   const [active, setActive] = useState<SavedReport | null>(null);
+  const photoExit = useRef<PhotoExitGuard | null>(null);
+  function back() {
+    if (active) setActive(null);
+    else if (photoExit.current) photoExit.current(close);
+    else close();
+  }
   return (
-    <Modal animationType="slide" onRequestClose={close}>
+    <Modal animationType="slide" onRequestClose={back}>
       <SafeAreaView style={s.screen}>
         <View style={[s.spread, {padding: 14}]}>
           <Txt style={s.h2}>照片复盘</Txt>
-          <Button onPress={close}>返回教练</Button>
+          <Button onPress={back}>{active ? '返回复盘列表' : '返回教练'}</Button>
         </View>
-        <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
-          {active ? (
-            <>
-              <Button onPress={() => setActive(null)}>返回复盘列表</Button>
-              <ReviewCard report={active.report} />
-            </>
-          ) : (
-            <>
-              <PhotoForm settings={settings} onSaved={() => setHistory(readReports())} />
-              {!!history.length && (
-                <Card>
-                  <Txt style={s.h2}>本机记录</Txt>
-                  {history.map((item) => (
-                    <Button key={item.id} onPress={() => setActive(item)}>
-                      {item.createdAt.slice(0, 10) + '　' + item.report.review.title}
-                    </Button>
-                  ))}
-                </Card>
-              )}
-            </>
+        {active && (
+          <ScrollView contentContainerStyle={s.pad}>
+            <ReviewCard report={active.report} />
+          </ScrollView>
+        )}
+        <ScrollView
+          style={active ? {display: 'none'} : undefined}
+          contentContainerStyle={s.pad}
+          keyboardShouldPersistTaps="handled"
+        >
+          <PhotoForm
+            exitRef={photoExit}
+            settings={settings}
+            onSaved={() => setHistory(readReports())}
+          />
+          {!!history.length && (
+            <Card>
+              <Txt style={s.h2}>本机记录</Txt>
+              {history.map((item) => (
+                <Button
+                  key={item.id}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setActive(item);
+                  }}
+                >
+                  {localDay(item.createdAt) + '　' + item.report.review.title}
+                </Button>
+              ))}
+            </Card>
           )}
         </ScrollView>
       </SafeAreaView>

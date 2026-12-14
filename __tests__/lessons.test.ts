@@ -78,23 +78,31 @@ test.each<Protocol>(['anthropic', 'openai'])(
         text: async () => events.map((e: object) => 'data: ' + JSON.stringify(e) + '\n\n').join(''),
       };
     };
-    for (const failed of [true, false]) {
-      const report = await evaluatePhotos(
-        [photo],
-        task,
-        failed ? '演示未通过' : '',
-        {...service, protocol},
-        '',
-        new AbortController().signal,
-        () => {},
-        () => {},
-        transport,
-      );
-      expect(report.review.title).toBe('本地模拟复盘');
-      expect(report.grade).toMatchObject({
-        passed: !failed,
-        unmet: failed ? [task.ai_rubric![0]] : [],
-      });
+    for (const lesson of lessons) {
+      const assignment = lesson.sections[3];
+      if (assignment.complete_by !== 'ai') continue;
+      const photos = Array.from({length: assignment.photos}, (_, i) => ({
+        ...photo,
+        jpeg: ['QUJD', 'REVG', 'R0hJ', 'SktM'][i],
+      }));
+      for (const failed of [true, false]) {
+        const report = await evaluatePhotos(
+          photos,
+          assignment,
+          failed ? '演示未通过' : '',
+          {...service, protocol},
+          '',
+          new AbortController().signal,
+          () => {},
+          () => {},
+          transport,
+        );
+        expect(report.review.title).toBe('本地模拟复盘');
+        expect(report.grade).toMatchObject({
+          passed: !failed,
+          unmet: failed ? [assignment.ai_rubric![0]] : [],
+        });
+      }
     }
     const free = await evaluatePhotos(
       [photo],

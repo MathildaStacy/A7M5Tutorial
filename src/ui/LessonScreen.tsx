@@ -1,39 +1,41 @@
-import React, {useMemo, useState} from 'react';
+import React, {useMemo, useRef, useState} from 'react';
 import {Modal, ScrollView, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {demoFrames, sectionIds, type Lesson, type SectionId} from '../lessons/engine';
-import {readSetting, writeSetting, type LessonProgress} from '../data/db';
+import {readSetting, writeSetting} from '../data/db';
+import {afterSection, resumeSection, startIndex, type LessonEntry} from '../lessons/progress';
 import {act, screenState, type CameraState} from '../camera/state';
 import {CameraViewport} from './CameraStage';
 import {LessonReading} from './LessonReading';
 import {LessonPractice} from './LessonPractice';
-import {PhotoForm} from './PhotoReviewScreen';
+import {PhotoForm, type PhotoExitGuard} from './PhotoReviewScreen';
 import type {Protocol} from '../ai/types';
 import {Button, Card, Txt, color, styles as s} from './theme';
 
 export const sectionNames = {demo: '演示', read: '讲义', practice: '练习', task: '任务'};
-type Progress = LessonProgress[string];
 function Demo({
   lesson,
-  start,
+  progress,
   advance,
 }: {
   lesson: Lesson;
-  start: number;
-  advance: (cursor: number) => void;
+  progress: LessonEntry['progress'];
+  advance: (cursor: number, complete: boolean) => void;
 }) {
   const frames = useMemo(() => demoFrames(lesson), [lesson]);
-  const [i, go] = useState(Math.min(start, frames.length - 1));
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [i, go] = useState(() => startIndex(progress, 'demo', frames.length));
   const [override, setOverride] = useState<CameraState | null>(null);
   const frame = frames[i],
     camera = override ?? frame.camera,
     screen = screenState(camera);
   function move(n: number) {
+    scroll.current?.scrollTo({y: 0, animated: false});
     setOverride(null);
     go(n);
   }
   return (
-    <ScrollView contentContainerStyle={s.pad}>
+    <ScrollView ref={scroll} contentContainerStyle={s.pad}>
       <Txt style={s.eyebrow}>
         第 {i + 1} / {frames.length} 步
       </Txt>
@@ -67,7 +69,7 @@ function Demo({
         <Button
           primary
           onPress={() => {
-            advance(i + 1);
+            advance(i + 1, i + 1 === frames.length);
             if (i + 1 < frames.length) move(i + 1);
           }}
         >
@@ -78,9 +80,8 @@ function Demo({
   );
 }
 export function LessonScreen({
-  lesson,
-  progress,
-  unlocked,
+  entry,
+  initialSection,
   previous,
   close,
   mark,
@@ -90,9 +91,8 @@ export function LessonScreen({
   refresh,
   nextLesson,
 }: {
-  lesson: Lesson;
-  progress: Progress;
-  unlocked: boolean;
+  entry: LessonEntry;
+  initialSection?: SectionId;
   previous?: string;
   close: () => void;
   mark: (section: SectionId, cursor: number, complete: boolean) => void;
@@ -102,22 +102,30 @@ export function LessonScreen({
   refresh: () => void;
   nextLesson?: () => void;
 }) {
+  const {lesson, progress, unlocked, next} = entry;
   const task = lesson.sections[3];
   const bookmark = 'lesson-section-' + lesson.id;
-  const [section, choose] = useState<SectionId>(() => {
-    const saved = readSetting<SectionId | null>(bookmark, null);
-    return saved && sectionIds.includes(saved)
-      ? saved
-      : sectionIds.find((id) => !progress[id]?.complete) ?? 'demo';
-  });
-  function enter(id: SectionId) {
-    choose(id);
-    writeSetting(bookmark, id);
+  const [section, choose] = useState<SectionId>(
+    () => initialSection ?? resumeSection(entry, readSetting<SectionId | null>(bookmark, null)),
+  );
+  const photoExit = useRef<PhotoExitGuard | null>(null);
+  function leave(action: () => void) {
+    if (photoExit.current) photoExit.current(action);
+    else action();
   }
-  const cursor = (id: SectionId) => (progress[id]?.complete ? 0 : progress[id]?.cursor ?? 0);
-  const done = sectionIds.every((id) => progress[id]?.complete);
+  function enter(id: SectionId) {
+    if (id === section) return;
+    leave(() => {
+      choose(id);
+      if (unlocked) writeSetting(bookmark, id);
+    });
+  }
+  function advance(cursor: number, complete: boolean) {
+    if (unlocked) mark(section, cursor, complete);
+    if (complete) enter(afterSection(entry, section));
+  }
   return (
-    <Modal animationType="slide" onRequestClose={close}>
+    <Modal animationType="slide" onRequestClose={() => leave(close)}>
       <SafeAreaView style={s.screen}>
         <View style={[s.spread, {padding: 14}]}>
           <View style={{flex: 1}}>
@@ -126,12 +134,12 @@ export function LessonScreen({
             </Txt>
             <Txt style={s.h2}>{lesson.title}</Txt>
           </View>
-          <Button onPress={close}>返回学习</Button>
+          <Button onPress={() => leave(close)}>返回学习</Button>
         </View>
         <View style={[s.wrap, {paddingHorizontal: 14, paddingBottom: 8}]}>
           {sectionIds.map((id) => (
             <Button key={id} active={id === section} onPress={() => enter(id)}>
-              {sectionNames[id] + (progress[id]?.complete ? ' ✓' : '')}
+              {sectionNames[id] + (unlocked && progress[id]?.complete ? ' ✓' : '')}
             </Button>
           ))}
         </View>
@@ -140,18 +148,7 @@ export function LessonScreen({
             可预习本课。完成 {previous} 后开始记录进度。
           </Txt>
         )}
-        {section === 'demo' && (
-          <Demo
-            lesson={lesson}
-            start={cursor('demo')}
-            advance={(n) => {
-              const complete =
-                n === lesson.sections[0].steps.filter((step) => step.tool === 'say_to_user').length;
-              mark('demo', n, complete);
-              if (complete) enter('read');
-            }}
-          />
-        )}
+        {section === 'demo' && <Demo lesson={lesson} progress={progress} advance={advance} />}
         {section === 'read' && (
           <ScrollView contentContainerStyle={s.pad}>
             <Card>
@@ -160,26 +157,16 @@ export function LessonScreen({
               ))}
             </Card>
             <LessonReading markdown={lesson.sections[1].markdown} onControl={locate} />
-            <Button
-              primary
-              onPress={() => {
-                mark('read', 1, true);
-                enter('practice');
-              }}
-            >
-              读完，进入练习
+            <Button primary onPress={() => advance(1, true)}>
+              {'读完，进入' + sectionNames[afterSection(entry, 'read')]}
             </Button>
           </ScrollView>
         )}
         {section === 'practice' && (
           <LessonPractice
             items={lesson.sections[2].items}
-            start={cursor('practice')}
-            onAdvance={(n) => {
-              const complete = n === lesson.sections[2].items.length;
-              mark('practice', n, complete);
-              if (complete) enter('task');
-            }}
+            start={startIndex(progress, 'practice', lesson.sections[2].items.length)}
+            onAdvance={(n) => advance(n, n === lesson.sections[2].items.length)}
           />
         )}
         {section === 'task' && (
@@ -190,25 +177,42 @@ export function LessonScreen({
                 <Txt key={line}>{i + 1 + '　' + line}</Txt>
               ))}
               <Txt style={s.sub}>{'验收标准　' + task.success_criteria}</Txt>
-              {progress.task?.complete && <Txt style={{color: color.good}}>任务已完成</Txt>}
+              {task.complete_by === 'ai' && !progress.task?.complete && (
+                <Txt style={s.sub}>需提交 {task.photos} 张照片，联网后由 AI 教练验收。</Txt>
+              )}
+              {unlocked && progress.task?.complete && (
+                <Txt style={{color: color.good}}>任务已完成</Txt>
+              )}
             </Card>
-            {done &&
+            {unlocked && next && next !== 'task' && (
+              <Button primary onPress={() => enter(next)}>
+                {'继续' + sectionNames[next]}
+              </Button>
+            )}
+            {unlocked &&
+              !next &&
               (nextLesson ? (
-                <Button primary onPress={nextLesson}>
+                <Button primary onPress={() => leave(nextLesson)}>
                   进入下一课
                 </Button>
               ) : (
                 <Txt style={{color: color.good}}>L0–L5 已全部完成</Txt>
               ))}
             {task.complete_by === 'ai' && unlocked && (
-              <PhotoForm lessonId={lesson.id} task={task} settings={settings} onSaved={refresh} />
+              <PhotoForm
+                exitRef={photoExit}
+                lessonId={lesson.id}
+                task={task}
+                settings={settings}
+                onSaved={refresh}
+              />
             )}
-            {task.complete_by === 'practice_mode' && (
-              <Button primary onPress={quiz}>
-                开始十题找键
+            {task.complete_by === 'practice_mode' && unlocked && (
+              <Button primary={next === 'task'} onPress={quiz}>
+                {progress.task?.complete ? '再练一次找键' : '开始十题找键'}
               </Button>
             )}
-            {task.complete_by === 'self' && unlocked && (
+            {task.complete_by === 'self' && unlocked && !progress.task?.complete && (
               <Button onPress={() => mark('task', 1, true)}>我完成了</Button>
             )}
           </ScrollView>

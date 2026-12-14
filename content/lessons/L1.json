@@ -449,7 +449,7 @@
       "photos": 0,
       "complete_by": "practice_mode",
       "steps": [
-        "进入相机 Tab 的练习模式",
+        "点下方的「开始十题找键」，或在「相机」页点「找键练习」",
         "10 道找键题全部答对"
       ],
       "success_criteria": "练习得分 10/10"
